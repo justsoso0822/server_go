@@ -14,7 +14,7 @@ func Setup(app *bootstrap.App) *gin.Engine {
 	configureGinMode(app.Config.App.Env)
 
 	// 使用 gin.New 而不是 gin.Default，是为了不启用 Gin 自带 Logger/Recovery。
-	// 本项目自行接入 zap：日志格式统一，panic 栈也能带 request_id/channel 等字段。
+	// 本项目自行接入 slog 栈也能带 request_id/channel 等字段。
 	r := gin.New()
 	r.Use(middleware.RequestID())
 	// CORS 必须排在验签、渠道等业务中间件之前：
@@ -57,7 +57,7 @@ func configureGinMode(env string) {
 	}
 
 	gin.SetMode(gin.ReleaseMode)
-	// Release 模式下丢弃 Gin 默认输出，避免框架裸文本日志混进 zap JSON 日志流。
+	// Release 模式下丢弃 Gin 默认输出，避免框架裸文本日志混进 slog JSON 日志流。
 	// 真正的访问日志和 panic 日志都在自定义中间件里输出。
 	gin.DefaultWriter = io.Discard
 	gin.DefaultErrorWriter = io.Discard
