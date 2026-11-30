@@ -42,7 +42,7 @@ func registerOther(group *gin.RouterGroup) {
 func registerTest(group *gin.RouterGroup, env string) {
 	test := group.Group("/test")
 	test.Use(middleware.TestEnvGuard(env), middleware.DrainGuard())
-	Handle(test, "/", handler.TestIndex)
+	Handle(test, "", handler.TestIndex)
 	Handle(test, "/db", handler.TestDB)
 }
 

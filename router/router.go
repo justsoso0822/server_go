@@ -29,7 +29,7 @@ func Setup(app *bootstrap.App) *gin.Engine {
 	registerHealth(r)
 	registerControl(r)
 
-	defaultGroup := r.Group("/")
+	defaultGroup := r.Group("")
 	defaultGroup.Use(middleware.DefaultChannel())
 	bindChannelRoutes(defaultGroup, app)
 
