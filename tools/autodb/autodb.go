@@ -24,11 +24,6 @@ type requestIDContextKey struct{}
 type logUIDContextKey struct{}
 type logOpenIDContextKey struct{}
 
-var channelKey = channelContextKey{}
-var reqIDKey = requestIDContextKey{}
-var logUIDKey = logUIDContextKey{}
-var logOpenIDKey = logOpenIDContextKey{}
-
 const DefaultChannelName = "default"
 const connectTimeout = 5 * time.Second
 
@@ -277,14 +272,14 @@ func IsConfiguredChannel(channel string) bool {
 }
 
 func WithChannel(ctx context.Context, channel string) context.Context {
-	return context.WithValue(ctx, channelKey, strings.TrimSpace(channel))
+	return context.WithValue(ctx, channelContextKey{}, strings.TrimSpace(channel))
 }
 
 func GetChannel(ctx context.Context) string {
 	if ctx == nil {
 		return ""
 	}
-	if v := ctx.Value(channelKey); v != nil {
+	if v := ctx.Value(channelContextKey{}); v != nil {
 		if s, ok := v.(string); ok {
 			return strings.TrimSpace(s)
 		}
@@ -310,14 +305,14 @@ func BackgroundWithChannel(ctx context.Context) context.Context {
 }
 
 func WithRequestID(ctx context.Context, requestID string) context.Context {
-	return context.WithValue(ctx, reqIDKey, strings.TrimSpace(requestID))
+	return context.WithValue(ctx, requestIDContextKey{}, strings.TrimSpace(requestID))
 }
 
 func GetRequestID(ctx context.Context) string {
 	if ctx == nil {
 		return ""
 	}
-	if v := ctx.Value(reqIDKey); v != nil {
+	if v := ctx.Value(requestIDContextKey{}); v != nil {
 		if s, ok := v.(string); ok {
 			return strings.TrimSpace(s)
 		}
@@ -336,14 +331,14 @@ func WithLogIdentity(ctx context.Context, uid int64, openid string) context.Cont
 }
 
 func WithLogUID(ctx context.Context, uid int64) context.Context {
-	return context.WithValue(ctx, logUIDKey, uid)
+	return context.WithValue(ctx, logUIDContextKey{}, uid)
 }
 
 func GetLogUID(ctx context.Context) int64 {
 	if ctx == nil {
 		return 0
 	}
-	if v := ctx.Value(logUIDKey); v != nil {
+	if v := ctx.Value(logUIDContextKey{}); v != nil {
 		if uid, ok := v.(int64); ok {
 			return uid
 		}
@@ -352,14 +347,14 @@ func GetLogUID(ctx context.Context) int64 {
 }
 
 func WithLogOpenID(ctx context.Context, openid string) context.Context {
-	return context.WithValue(ctx, logOpenIDKey, strings.TrimSpace(openid))
+	return context.WithValue(ctx, logOpenIDContextKey{}, strings.TrimSpace(openid))
 }
 
 func GetLogOpenID(ctx context.Context) string {
 	if ctx == nil {
 		return ""
 	}
-	if v := ctx.Value(logOpenIDKey); v != nil {
+	if v := ctx.Value(logOpenIDContextKey{}); v != nil {
 		if openid, ok := v.(string); ok {
 			return strings.TrimSpace(openid)
 		}
