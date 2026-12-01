@@ -26,7 +26,7 @@ func Recovery(log *slog.Logger) gin.HandlerFunc {
 			slog.String("error", fmt.Sprint(recovered)),
 			slog.String("method", c.Request.Method),
 			slog.String("path", c.Request.URL.Path),
-			slog.Any("query_keys", queryKeys(c.Request.URL.Query())),
+			slog.Any("params", paramsForLog(c)),
 			slog.String("client_ip", c.ClientIP()),
 			slog.String("stack", string(debug.Stack())),
 		}

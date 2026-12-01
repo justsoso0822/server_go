@@ -2,8 +2,6 @@ package middleware
 
 import (
 	"log/slog"
-	"net/url"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -35,7 +33,7 @@ func AccessLog(log *slog.Logger) gin.HandlerFunc {
 			slog.String("method", c.Request.Method),
 			slog.String("path", path),
 			slog.String("route", c.FullPath()),
-			slog.Any("query_keys", queryKeys(c.Request.URL.Query())),
+			slog.Any("params", paramsForLog(c)),
 			slog.Int("status", status),
 			slog.Int("body_size", c.Writer.Size()),
 			slog.Float64("latency_ms", float64(time.Since(start).Microseconds())/1000),
@@ -90,16 +88,4 @@ func requestParam(c *gin.Context, key string) string {
 		return vals[0]
 	}
 	return ""
-}
-
-func queryKeys(values url.Values) []string {
-	if len(values) == 0 {
-		return nil
-	}
-	keys := make([]string, 0, len(values))
-	for key := range values {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	return keys
 }

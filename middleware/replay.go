@@ -26,7 +26,7 @@ func ReplayGuard() gin.HandlerFunc {
 		if v, ok := c.Get("_sign"); ok {
 			sign = v.(string)
 		} else {
-			sign = requestSign(c, params)
+			sign = requestSign(params)
 		}
 		tick := paramString(params, "tick")
 		if sign == "" || tick == "" {
