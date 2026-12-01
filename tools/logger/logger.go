@@ -78,12 +78,20 @@ const logTimeLayout = time.DateTime + ".000"
 
 // replaceAttr 把 slog 的默认字段改成项目沿用的名字与格式：
 //   - time   → logTimeLayout 格式（字段名不变）
+//   - source → "文件名:行号 函数名" 的短字符串，而不是带完整路径的嵌套对象
 func replaceAttr(groups []string, a slog.Attr) slog.Attr {
 	if len(groups) > 0 {
 		return a
 	}
-	if a.Key == slog.TimeKey {
+	switch a.Key {
+	case slog.TimeKey:
 		return slog.String(slog.TimeKey, a.Value.Time().Format(logTimeLayout))
+	case slog.SourceKey:
+		// 默认的 source 是嵌套对象，file 还是编译时的绝对路径。
+		// 压成"文件名:行号 函数名"后仍能定位代码，单条日志能省下上百字节。
+		if src, ok := a.Value.Any().(*slog.Source); ok {
+			return slog.String(slog.SourceKey, fmt.Sprintf("%s:%d %s", filepath.Base(src.File), src.Line, src.Function))
+		}
 	}
 	return a
 }

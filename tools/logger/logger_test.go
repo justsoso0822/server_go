@@ -30,6 +30,63 @@ func TestReplaceAttrTimeLayout(t *testing.T) {
 	}
 }
 
+// TestReplaceAttrSourceShortensPath 锁定 source 的裁剪格式：
+// 只保留文件名、行号和函数名，避免完整路径把每条日志撑大。
+func TestReplaceAttrSourceShortensPath(t *testing.T) {
+	src := &slog.Source{
+		File:     "/build/server_go/middleware/access_log.go",
+		Line:     60,
+		Function: "app/middleware.AccessLog.func1",
+	}
+	got := replaceAttr(nil, slog.Any(slog.SourceKey, src))
+
+	if got.Key != slog.SourceKey {
+		t.Fatalf("字段名被改掉了: %q", got.Key)
+	}
+	const want = "access_log.go:60 app/middleware.AccessLog.func1"
+	if text := got.Value.String(); text != want {
+		t.Fatalf("source 裁剪格式不对:\n got %q\nwant %q", text, want)
+	}
+	if strings.Contains(got.Value.String(), "/build/") {
+		t.Fatalf("source 不应保留目录: %q", got.Value.String())
+	}
+}
+
+// TestNewShortensSource 验证 source 裁剪在真实 Handler 上生效：
+// ReplaceAttr 里的类型断言如果不命中，会静默退回带完整路径的嵌套对象。
+func TestNewShortensSource(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "a.log")
+
+	log, closeFn, err := New(config.LoggerConfig{
+		Level:       "info",
+		Format:      "json",
+		OutputPaths: []string{p},
+	})
+	if err != nil {
+		t.Fatalf("New 返回错误: %v", err)
+	}
+	log.Info("hello")
+	if err := closeFn(); err != nil {
+		t.Fatalf("closeFn 返回错误: %v", err)
+	}
+
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(b)
+	if !strings.Contains(got, `"source":"logger_test.go:`) {
+		t.Fatalf("source 未被裁剪: %s", got)
+	}
+	if strings.Contains(got, `"function":`) {
+		t.Fatalf("source 仍是嵌套对象: %s", got)
+	}
+	if !strings.Contains(got, "TestNewShortensSource") {
+		t.Fatalf("source 缺少函数名: %s", got)
+	}
+}
+
 // TestNewTruncatesEveryFile 覆盖“多个输出文件 + clearOnStart”场景：
 // 每个文件都必须被截断，而不是只有第一个。
 func TestNewTruncatesEveryFile(t *testing.T) {
