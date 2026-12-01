@@ -28,12 +28,14 @@ func AccessLog(log *slog.Logger) gin.HandlerFunc {
 
 		ctx := c.Request.Context()
 		status := c.Writer.Status()
+		// 参数只解析一次：日志字段和 uid 兜底共用同一份快照，来源与签名链保持一致。
+		params := paramsForLog(c)
 		attrs := []slog.Attr{
 			slog.String("request_id", autodb.GetRequestID(ctx)),
 			slog.String("method", c.Request.Method),
 			slog.String("path", path),
 			slog.String("route", c.FullPath()),
-			slog.Any("params", paramsForLog(c)),
+			slog.Any("params", params),
 			slog.Int("status", status),
 			slog.Int("body_size", c.Writer.Size()),
 			slog.Float64("latency_ms", float64(time.Since(start).Microseconds())/1000),
@@ -43,7 +45,7 @@ func AccessLog(log *slog.Logger) gin.HandlerFunc {
 		}
 		if uid := autodb.GetLogUID(ctx); uid != 0 {
 			attrs = append(attrs, slog.Int64("uid", uid))
-		} else if uid := requestParam(c, "uid"); uid != "" {
+		} else if uid := paramString(params, "uid"); uid != "" {
 			attrs = appendUIDAttr(attrs, uid)
 		}
 		if openid := autodb.GetLogOpenID(ctx); openid != "" {
@@ -75,17 +77,4 @@ func shouldSkipAccessLog(path string) bool {
 	path = strings.TrimRight(path, "/")
 	return path == "/health" || strings.HasPrefix(path, "/health/") ||
 		strings.HasPrefix(path, "/internal/control/")
-}
-
-func requestParam(c *gin.Context, key string) string {
-	if v := c.Query(key); v != "" {
-		return v
-	}
-	if c.Request.PostForm == nil {
-		return ""
-	}
-	if vals := c.Request.PostForm[key]; len(vals) > 0 {
-		return vals[0]
-	}
-	return ""
 }

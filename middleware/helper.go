@@ -36,6 +36,14 @@ func requestSign(params map[string]any) string {
 	return ""
 }
 
+// paramString 从参数快照里取字符串值，类型不符时返回空串。
+func paramString(params map[string]any, key string) string {
+	if v, ok := params[key].(string); ok {
+		return v
+	}
+	return ""
+}
+
 // sensitiveParams 是日志里必须打码的参数名：凭证一旦落盘就可以被直接冒用。
 var sensitiveParams = map[string]struct{}{
 	"login_key": {},

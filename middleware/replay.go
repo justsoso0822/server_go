@@ -90,10 +90,3 @@ func parseTick(tick string) (time.Time, error) {
 	}
 	return time.Unix(n, 0), nil
 }
-
-func paramString(params map[string]any, key string) string {
-	if v, ok := params[key].(string); ok {
-		return v
-	}
-	return ""
-}
