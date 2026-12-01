@@ -6,15 +6,6 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func firstStr(vals ...string) string {
-	for _, v := range vals {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
-}
-
 func collectRequestParams(c *gin.Context) map[string]any {
 	params := map[string]any{}
 	for k, v := range c.Request.URL.Query() {
@@ -54,16 +45,20 @@ var sensitiveParams = map[string]struct{}{
 	"sign":      {},
 }
 
-// paramsForLog 返回 panic 日志用的参数快照。
-// 优先复用 Sign 中间件解析好的 _params，避免在 panic 现场重新读取请求体；
-// 请求还没走到验签链就 panic 时，退回现场收集（能拿到多少算多少）。
-func paramsForLog(c *gin.Context) map[string]any {
+// requestParams 返回验签链解析好的参数快照，没有时现场收集。
+// 优先复用 Sign 中间件存进 context 的 _params，避免重复解析请求体。
+func requestParams(c *gin.Context) map[string]any {
 	if v, ok := c.Get("_params"); ok {
 		if params, ok := v.(map[string]any); ok {
-			return redactParams(params)
+			return params
 		}
 	}
-	return redactParams(collectRequestParams(c))
+	return collectRequestParams(c)
+}
+
+// paramsForLog 返回日志用的参数快照，凭证类字段已打码。
+func paramsForLog(c *gin.Context) map[string]any {
+	return redactParams(requestParams(c))
 }
 
 func redactParams(params map[string]any) map[string]any {
