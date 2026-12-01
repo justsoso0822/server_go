@@ -20,9 +20,9 @@ func Verify() gin.HandlerFunc {
 		}
 
 		// 复用 Sign 中间件解析好的参数快照，取值规则与验签保持一致。
-		params := requestParams(c)
+		params := getParams(c)
 		var uid int64
-		if v := paramString(params, "uid"); v != "" {
+		if v := getParamString(params, "uid"); v != "" {
 			uid, _ = strconv.ParseInt(v, 10, 64)
 		}
 		ctx := autodb.WithLogUID(c.Request.Context(), uid)
@@ -30,9 +30,9 @@ func Verify() gin.HandlerFunc {
 
 		result := service.VerifyLoginKey(ctx, service.AuthInput{
 			UID:      uid,
-			LoginKey: paramString(params, "login_key"),
-			Platform: paramString(params, "platform"),
-			Version:  paramString(params, "version"),
+			LoginKey: getParamString(params, "login_key"),
+			Platform: getParamString(params, "platform"),
+			Version:  getParamString(params, "version"),
 		})
 		if result.Code != 0 {
 			c.AbortWithStatusJSON(http.StatusOK, gin.H{"code": result.Code, "msg": result.Msg})

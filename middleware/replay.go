@@ -26,9 +26,9 @@ func ReplayGuard() gin.HandlerFunc {
 		if v, ok := c.Get("_sign"); ok {
 			sign = v.(string)
 		} else {
-			sign = paramString(params, "sign")
+			sign = getParamString(params, "sign")
 		}
-		tick := paramString(params, "tick")
+		tick := getParamString(params, "tick")
 		if sign == "" || tick == "" {
 			c.AbortWithStatusJSON(http.StatusOK, gin.H{"code": -1, "msg": "非法调用"})
 			return

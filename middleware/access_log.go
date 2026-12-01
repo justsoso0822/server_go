@@ -45,7 +45,7 @@ func AccessLog(log *slog.Logger) gin.HandlerFunc {
 		}
 		if uid := autodb.GetLogUID(ctx); uid != 0 {
 			attrs = append(attrs, slog.Int64("uid", uid))
-		} else if uid := paramString(params, "uid"); uid != "" {
+		} else if uid := getParamString(params, "uid"); uid != "" {
 			attrs = appendUIDAttr(attrs, uid)
 		}
 		if openid := autodb.GetLogOpenID(ctx); openid != "" {

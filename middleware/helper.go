@@ -20,8 +20,8 @@ func collectRequestParams(c *gin.Context) map[string]any {
 	return params
 }
 
-// paramString 从参数快照里取字符串值，类型不符时返回空串。
-func paramString(params map[string]any, key string) string {
+// getParamString 从参数快照里取字符串值，类型不符时返回空串。
+func getParamString(params map[string]any, key string) string {
 	if v, ok := params[key].(string); ok {
 		return v
 	}
@@ -38,9 +38,9 @@ var sensitiveParams = map[string]struct{}{
 	"sign":      {},
 }
 
-// requestParams 返回验签链解析好的参数快照，没有时现场收集。
-// 优先复用 Sign 中间件存进 context 的 _params，避免重复解析请求体。
-func requestParams(c *gin.Context) map[string]any {
+// getParams 取请求参数快照：优先复用 Sign 中间件存进 context 的 _params，
+// 没走验签链时才现场收集，避免重复解析请求体。
+func getParams(c *gin.Context) map[string]any {
 	if v, ok := c.Get("_params"); ok {
 		if params, ok := v.(map[string]any); ok {
 			return params
@@ -51,7 +51,7 @@ func requestParams(c *gin.Context) map[string]any {
 
 // paramsForLog 返回日志用的参数快照，凭证类字段已打码。
 func paramsForLog(c *gin.Context) map[string]any {
-	return redactParams(requestParams(c))
+	return redactParams(getParams(c))
 }
 
 func redactParams(params map[string]any) map[string]any {
