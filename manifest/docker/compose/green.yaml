@@ -29,9 +29,9 @@ services:
         logging:
             driver: json-file
             options:
-                # 单个日志文件最大 20MB
-                max-size: 20m
-                # 最多保留 5 个日志文件
+                # 单个日志文件最大 1GB
+                max-size: 1g
+                # 最多保留 5 个日志文件（单容器上限 5GB，约 1~2 小时写入量）
                 max-file: '5'
         volumes:
             # 挂载配置文件目录（只读）

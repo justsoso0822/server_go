@@ -28,6 +28,12 @@ services:
             # 启用访问日志
             - --accesslog=true
             - --accesslog.format=${TRAEFIK_ACCESSLOG_FORMAT:-json}
+            # 只记录异常请求：4xx/5xx、发生重试、耗时超过 500ms（任一命中即保留）。
+            # 正常请求的明细由应用 AccessLog 负责，避免网关与应用重复记两份，
+            # 把本地 json-file 的 100MB 轮转空间迅速耗尽。
+            - --accesslog.filters.statusCodes=400-599
+            - --accesslog.filters.retryAttempts=true
+            - --accesslog.filters.minDuration=500ms
             - --log.level=INFO
             # 启用 /ping 端点（healthcheck 依赖）
             - --ping=true
@@ -40,9 +46,9 @@ services:
         logging:
             driver: json-file
             options:
-                # 单个日志文件最大 20MB
-                max-size: 20m
-                # 最多保留 5 个日志文件
+                # 单个日志文件最大 1GB
+                max-size: 1g
+                # 最多保留 5 个日志文件（单容器上限 5GB）
                 max-file: '5'
         healthcheck:
             # 通过 ping 端点检查健康

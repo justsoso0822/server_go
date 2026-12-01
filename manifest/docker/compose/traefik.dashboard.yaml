@@ -16,6 +16,10 @@ services:
             - --providers.docker.constraints=Label(`traefik.enable`,`true`)
             - --accesslog=true
             - --accesslog.format=${TRAEFIK_ACCESSLOG_FORMAT:-json}
+            # 与基础配置保持一致：只记录异常请求（任一命中即保留）。
+            - --accesslog.filters.statusCodes=400-599
+            - --accesslog.filters.retryAttempts=true
+            - --accesslog.filters.minDuration=500ms
             - --log.level=INFO
             - --ping=true
         ports:
