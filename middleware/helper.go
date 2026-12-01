@@ -20,13 +20,6 @@ func collectRequestParams(c *gin.Context) map[string]any {
 	return params
 }
 
-func requestSign(params map[string]any) string {
-	if s, ok := params["sign"].(string); ok {
-		return s
-	}
-	return ""
-}
-
 // paramString 从参数快照里取字符串值，类型不符时返回空串。
 func paramString(params map[string]any, key string) string {
 	if v, ok := params[key].(string); ok {

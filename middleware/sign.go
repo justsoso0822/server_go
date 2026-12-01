@@ -13,7 +13,7 @@ import (
 func Sign(cfg *config.Config) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		params := collectRequestParams(c)
-		sign := requestSign(params)
+		sign := paramString(params, "sign")
 		// 存入 context 供下游中间件（ReplayGuard）复用，避免重复解析。
 		c.Set("_params", params)
 		c.Set("_sign", sign)
