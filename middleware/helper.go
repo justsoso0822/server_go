@@ -49,12 +49,9 @@ func getParams(c *gin.Context) map[string]any {
 	return collectRequestParams(c)
 }
 
-// paramsForLog 返回日志用的参数快照，凭证类字段已打码。
-func paramsForLog(c *gin.Context) map[string]any {
-	return redactParams(getParams(c))
-}
-
-func redactParams(params map[string]any) map[string]any {
+// getParamsForLog 复制日志用的参数快照，凭证类字段（sensitiveParams）打码。
+func getParamsForLog(c *gin.Context) map[string]any {
+	params := getParams(c)
 	out := make(map[string]any, len(params))
 	for k, v := range params {
 		if _, hit := sensitiveParams[strings.ToLower(k)]; hit {

@@ -29,7 +29,7 @@ func AccessLog(log *slog.Logger) gin.HandlerFunc {
 		ctx := c.Request.Context()
 		status := c.Writer.Status()
 		// 参数只解析一次：日志字段和 uid 兜底共用同一份快照，来源与签名链保持一致。
-		params := paramsForLog(c)
+		params := getParamsForLog(c)
 		attrs := []slog.Attr{
 			slog.String("request_id", autodb.GetRequestID(ctx)),
 			slog.String("method", c.Request.Method),
