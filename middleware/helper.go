@@ -6,15 +6,21 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// 只取每个 key 的第一个值：客户端签名协议是「一个 key 一个值」，
+// 不支持 a=1&a=2 这种同名参数，服务端也不做合并，避免与含逗号的 JSON 值产生歧义。
 func collectRequestParams(c *gin.Context) map[string]any {
 	params := map[string]any{}
 	for k, v := range c.Request.URL.Query() {
-		params[k] = strings.Join(v, ",")
+		if len(v) > 0 {
+			params[k] = v[0]
+		}
 	}
 	if c.Request.Method == "POST" {
 		_ = c.Request.ParseForm()
 		for k, v := range c.Request.PostForm {
-			params[k] = strings.Join(v, ",")
+			if len(v) > 0 {
+				params[k] = v[0]
+			}
 		}
 	}
 	return params
