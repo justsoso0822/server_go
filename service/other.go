@@ -12,7 +12,7 @@ import (
 
 func GetResVersion(ctx context.Context, key string) (map[string]any, error) {
 	if !secretutil.CheckSecret(key) {
-		return map[string]any{"code": -1, "msg": "参数错误"}, nil
+		return map[string]any{"code": -1, "msg": "参数错误2"}, nil
 	}
 
 	rc, err := autodb.Redis(ctx)

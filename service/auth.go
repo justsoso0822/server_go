@@ -83,7 +83,7 @@ func VerifyLoginKey(ctx context.Context, in AuthInput) AuthResult {
 	case 1, 2:
 		return AuthResult{Code: 0}
 	case -1:
-		return AuthResult{Code: -1035, Msg: "Verify: 该账号已在其他地方登陆"}
+		return AuthResult{Code: -1035, Msg: "Verify: 该账号已在其他地方登陆1"}
 	}
 
 	// 返回 0 表示 Redis 中没有 login_key，回源 DB 校验后再填充缓存。
@@ -102,7 +102,7 @@ func VerifyLoginKey(ctx context.Context, in AuthInput) AuthResult {
 		return AuthResult{Code: -1, Msg: "Verify: 缓存写入失败"}
 	}
 	if fillResult == -1 {
-		return AuthResult{Code: -1035, Msg: "Verify: 该账号已在其他地方登陆"}
+		return AuthResult{Code: -1035, Msg: "Verify: 该账号已在其他地方登陆2"}
 	}
 
 	return AuthResult{Code: 0}

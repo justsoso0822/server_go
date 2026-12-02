@@ -11,7 +11,7 @@ func ResVersion(c *gin.Context) {
 	ctx := c.Request.Context()
 	key := c.Param("key")
 	if key == "" {
-		fail(c, errParam)
+		fail(c, "参数错误1")
 		return
 	}
 	out, err := service.GetResVersion(ctx, key)

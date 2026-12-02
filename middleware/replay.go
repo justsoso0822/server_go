@@ -28,12 +28,12 @@ func ReplayGuard() gin.HandlerFunc {
 
 		ts, err := parseTick(tick)
 		if err != nil {
-			c.AbortWithStatusJSON(http.StatusOK, gin.H{"code": -1, "msg": "请求已过期"})
+			c.AbortWithStatusJSON(http.StatusOK, gin.H{"code": -1, "msg": "请求已过期1"})
 			return
 		}
 		now := time.Now()
 		if ts.Before(now.Add(-replayWindow)) || ts.After(now.Add(replayWindow)) {
-			c.AbortWithStatusJSON(http.StatusOK, gin.H{"code": -1, "msg": "请求已过期"})
+			c.AbortWithStatusJSON(http.StatusOK, gin.H{"code": -1, "msg": "请求已过期2"})
 			return
 		}
 
@@ -46,20 +46,20 @@ func ReplayGuard() gin.HandlerFunc {
 		key := state.BuildKey(c.Request.Context(), "replay", path, sign)
 		ttl := time.Until(ts.Add(replayWindow))
 		if ttl <= 0 {
-			c.AbortWithStatusJSON(http.StatusOK, gin.H{"code": -1, "msg": "请求已过期"})
+			c.AbortWithStatusJSON(http.StatusOK, gin.H{"code": -1, "msg": "请求已过期3"})
 			return
 		}
 
 		rc, err := autodb.Redis(c.Request.Context())
 		if err != nil {
-			c.AbortWithStatusJSON(http.StatusOK, gin.H{"code": -1, "msg": "防重放校验失败"})
+			c.AbortWithStatusJSON(http.StatusOK, gin.H{"code": -1, "msg": "防重放校验失败1"})
 			return
 		}
 		// Redis SET NX EX/PX 是原子操作：只有第一次请求能写入成功，重复请求会返回 false。
 		// 扩展知识：如果要防跨区域重放，需要保证所有实例使用同一个 Redis 或同等一致性的存储。
 		ok, err := rc.SetNX(c.Request.Context(), key, "1", ttl).Result()
 		if err != nil {
-			c.AbortWithStatusJSON(http.StatusOK, gin.H{"code": -1, "msg": "防重放校验失败"})
+			c.AbortWithStatusJSON(http.StatusOK, gin.H{"code": -1, "msg": "防重放校验失败2"})
 			return
 		}
 		if !ok {

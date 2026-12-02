@@ -18,7 +18,7 @@ func Sign(cfg *config.Config) gin.HandlerFunc {
 		c.Set("_params", params)
 		c.Set("_sign", sign)
 		if sign == "" {
-			c.AbortWithStatusJSON(http.StatusOK, gin.H{"code": -1, "msg": "非法调用"})
+			c.AbortWithStatusJSON(http.StatusOK, gin.H{"code": -1, "msg": "非法调用1"})
 			return
 		}
 
@@ -31,6 +31,6 @@ func Sign(cfg *config.Config) gin.HandlerFunc {
 				return
 			}
 		}
-		c.AbortWithStatusJSON(http.StatusOK, gin.H{"code": -1, "msg": "非法调用"})
+		c.AbortWithStatusJSON(http.StatusOK, gin.H{"code": -1, "msg": "非法调用2"})
 	}
 }
