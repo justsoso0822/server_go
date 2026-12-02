@@ -14,20 +14,12 @@ import (
 
 const replayWindow = 5 * time.Minute
 
+// ReplayGuard 依赖 Sign 先行执行：参数快照和签名由 Sign 存入 context。
+// 只允许挂在经过 Sign 的路由组下，否则 MustGet 会 panic。
 func ReplayGuard() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		var params map[string]any
-		var sign string
-		if v, ok := c.Get("_params"); ok {
-			params = v.(map[string]any)
-		} else {
-			params = collectRequestParams(c)
-		}
-		if v, ok := c.Get("_sign"); ok {
-			sign = v.(string)
-		} else {
-			sign = getParamString(params, "sign")
-		}
+		params := c.MustGet("_params").(map[string]any)
+		sign := c.MustGet("_sign").(string)
 		tick := getParamString(params, "tick")
 		if sign == "" || tick == "" {
 			c.AbortWithStatusJSON(http.StatusOK, gin.H{"code": -1, "msg": "非法调用"})
