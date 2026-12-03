@@ -37,10 +37,8 @@ func ReplayGuard() gin.HandlerFunc {
 			return
 		}
 
+		// 只挂在 Sign 之后的具体路由组上，此时请求必然已匹配到路由，FullPath 非空。
 		path := c.FullPath()
-		if path == "" {
-			path = c.Request.URL.Path
-		}
 		// GET/POST 只是同一业务动作的不同调用方式时，replay key 不带 method，
 		// 避免同一份签名请求分别用 GET 和 POST 各成功一次。
 		key := state.BuildKey(c.Request.Context(), "replay", path, sign)
