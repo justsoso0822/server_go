@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"app/middleware"
 	"app/service"
 
 	"github.com/gin-gonic/gin"
@@ -8,7 +9,7 @@ import (
 
 func AddTili(c *gin.Context) {
 	ctx := c.Request.Context()
-	uid := parseUID(firstParam(c, "uid"))
+	uid := middleware.GetParamInt(c, "uid", 0)
 	if uid == 0 {
 		fail(c, errParam)
 		return
@@ -23,7 +24,7 @@ func AddTili(c *gin.Context) {
 
 func AddGold(c *gin.Context) {
 	ctx := c.Request.Context()
-	uid := parseUID(firstParam(c, "uid"))
+	uid := middleware.GetParamInt(c, "uid", 0)
 	if uid == 0 {
 		fail(c, errParam)
 		return
@@ -38,7 +39,7 @@ func AddGold(c *gin.Context) {
 
 func AddDiamond(c *gin.Context) {
 	ctx := c.Request.Context()
-	uid := parseUID(firstParam(c, "uid"))
+	uid := middleware.GetParamInt(c, "uid", 0)
 	if uid == 0 {
 		fail(c, errParam)
 		return

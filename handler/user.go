@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"app/middleware"
 	"app/service"
 	"app/tools/autodb"
 
@@ -9,11 +10,11 @@ import (
 
 func UserLogin(c *gin.Context) {
 	ctx := c.Request.Context()
-	uid := parseUID(firstParam(c, "uid"))
-	loginKey := firstParam(c, "login_key")
-	openid := firstParam(c, "openid")
-	platform := firstParam(c, "platform")
-	version := firstParam(c, "version")
+	uid := middleware.GetParamInt(c, "uid", 0)
+	loginKey := middleware.GetParamString(c, "login_key", "")
+	openid := middleware.GetParamString(c, "openid", "")
+	platform := middleware.GetParamString(c, "platform", "")
+	version := middleware.GetParamString(c, "version", "")
 
 	if uid == 0 || loginKey == "" || openid == "" || platform == "" || version == "" {
 		fail(c, errParam)

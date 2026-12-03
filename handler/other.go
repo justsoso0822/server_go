@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"app/middleware"
 	"app/service"
 	"app/tools/autodb"
 
@@ -39,7 +40,7 @@ func TestIndex(c *gin.Context) {
 
 func TestDB(c *gin.Context) {
 	ctx := c.Request.Context()
-	uid := parseUID(firstParam(c, "uid"))
+	uid := middleware.GetParamInt(c, "uid", 0)
 	if uid == 0 {
 		fail(c, errParam)
 		return

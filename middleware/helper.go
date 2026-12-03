@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -53,6 +54,38 @@ func getParams(c *gin.Context) map[string]any {
 		}
 	}
 	return collectRequestParams(c)
+}
+
+// GetParams 返回请求参数快照：优先复用 Sign 存入 context 的 _params，
+// 未走验签链的路由才现场收集。handler 通过它取值，保证与验签看到同一份数据。
+func GetParams(c *gin.Context) map[string]any {
+	return getParams(c)
+}
+
+// GetParamString 从参数快照取字符串；缺失或类型不符时返回 def。
+func GetParamString(c *gin.Context, key, def string) string {
+	if v, ok := GetParams(c)[key].(string); ok {
+		return v
+	}
+	return def
+}
+
+// GetParamInt 从参数快照取 int64；缺失或解析失败时返回 def。
+func GetParamInt(c *gin.Context, key string, def int64) int64 {
+	v, ok := GetParams(c)[key].(string)
+	if !ok {
+		return def
+	}
+	n, err := strconv.ParseInt(v, 10, 64)
+	if err != nil {
+		return def
+	}
+	return n
+}
+
+// GetParamAny 原样返回参数值；缺失时返回 nil。
+func GetParamAny(c *gin.Context, key string) any {
+	return GetParams(c)[key]
 }
 
 // getParamsForLog 复制日志用的参数快照，凭证类字段（sensitiveParams）打码。

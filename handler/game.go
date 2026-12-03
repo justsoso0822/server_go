@@ -1,9 +1,9 @@
 package handler
 
 import (
-	"strconv"
 	"time"
 
+	"app/middleware"
 	"app/service"
 
 	"github.com/gin-gonic/gin"
@@ -15,8 +15,8 @@ func GameTime(c *gin.Context) {
 
 func GameOnline(c *gin.Context) {
 	ctx := c.Request.Context()
-	uid := parseUID(firstParam(c, "uid"))
-	seconds, _ := strconv.ParseInt(firstParam(c, "seconds"), 10, 64)
+	uid := middleware.GetParamInt(c, "uid", 0)
+	seconds := middleware.GetParamInt(c, "seconds", 0)
 
 	if uid == 0 || seconds < 0 {
 		fail(c, errParam)

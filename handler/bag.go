@@ -3,6 +3,7 @@ package handler
 import (
 	"strconv"
 
+	"app/middleware"
 	"app/service"
 
 	"github.com/gin-gonic/gin"
@@ -10,7 +11,7 @@ import (
 
 func GetBag(c *gin.Context) {
 	ctx := c.Request.Context()
-	uid := parseUID(firstParam(c, "uid"))
+	uid := middleware.GetParamInt(c, "uid", 0)
 	chapter, _ := strconv.Atoi(c.Param("chapter"))
 
 	if uid == 0 {
@@ -28,7 +29,7 @@ func GetBag(c *gin.Context) {
 
 func GetBagTp(c *gin.Context) {
 	ctx := c.Request.Context()
-	uid := parseUID(firstParam(c, "uid"))
+	uid := middleware.GetParamInt(c, "uid", 0)
 	chapter, _ := strconv.Atoi(c.Param("chapter"))
 
 	if uid == 0 {
@@ -46,7 +47,7 @@ func GetBagTp(c *gin.Context) {
 
 func GetGrid(c *gin.Context) {
 	ctx := c.Request.Context()
-	uid := parseUID(firstParam(c, "uid"))
+	uid := middleware.GetParamInt(c, "uid", 0)
 	chapter, _ := strconv.Atoi(c.Param("chapter"))
 
 	if uid == 0 {
