@@ -23,7 +23,7 @@ func Health(c *gin.Context) {
 		"version":   getenv("APP_VERSION", "unknown"),
 		"pid":       os.Getpid(),
 		"uptime":    int(time.Since(startTime).Seconds()),
-		"timestamp": time.Now().Format("2006/01/02 15:04:05"),
+		"timestamp": time.Now().Format(time.DateTime),
 	})
 }
 
@@ -33,7 +33,7 @@ func HealthDetail(c *gin.Context) {
 		"color":          getenv("APP_COLOR", "unknown"),
 		"pid":            os.Getpid(),
 		"uptime":         int(time.Since(startTime).Seconds()),
-		"timestamp":      time.Now().Format("2006/01/02 15:04:05"),
+		"timestamp":      time.Now().Format(time.DateTime),
 		"draining":       state.IsTrafficShift(),
 		"rejecting":      state.IsRejecting(),
 		"activeRequests": state.GetActiveRequests(),
