@@ -61,7 +61,7 @@ func ReplayGuard() gin.HandlerFunc {
 			return
 		}
 		if !ok {
-			c.AbortWithStatusJSON(http.StatusOK, gin.H{"code": -1, "msg": "请求重复"})
+			c.AbortWithStatusJSON(http.StatusOK, gin.H{"code": -1, "msg": "重复调用"})
 			return
 		}
 
