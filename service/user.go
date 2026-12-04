@@ -83,7 +83,7 @@ func UserLogin(ctx context.Context, uid int64, loginKey, openid, platform, versi
 		}
 	}()
 
-	ver, _ := strconv.ParseInt(version, 10, 32)
+	ver, _ := strconv.Atoi(version)
 	if err = dao.SaveUserLoginkey(ctx, &model.UserLoginkey{
 		UID: uid, Key: loginKey, Ver: int32(ver), Time: time.Now().Unix(),
 	}); err != nil {
