@@ -107,7 +107,8 @@ func IncrUserResField(ctx context.Context, uid int64, field UserResField, delta 
 		Model(&model.UserRes{}).
 		Where("uid = ?", uid).
 		Where(colName+" + ? >= 0", delta).
-		Where(colName+" + ? <= ?", delta, math.MaxInt32).
+		// 资源列是 BIGINT，这里防的是 int64 相加溢出；正常业务远达不到这个量级。
+		Where(colName+" + ? <= ?", delta, math.MaxInt64).
 		// gorm.Expr 会生成 column = column + ?，避免先读后写导致的并发覆盖。
 		Update(colName, gorm.Expr(colName+" + ?", delta))
 
@@ -120,7 +121,7 @@ func IncrUserResField(ctx context.Context, uid int64, field UserResField, delta 
 	return nil
 }
 
-func UpdateUserResDayConf(ctx context.Context, uid int64, dayConf string, dayTime int32) error {
+func UpdateUserResDayConf(ctx context.Context, uid int64, dayConf string, dayTime int64) error {
 	db, err := db(ctx)
 	if err != nil {
 		return err

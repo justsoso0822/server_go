@@ -45,6 +45,8 @@ func updateResField(ctx context.Context, uid int64, cnt int64, reason string, fi
 		return nil, fmt.Errorf("用户资源不存在")
 	}
 
+	// 资源列与计算全程使用 int64，加减不需要再考虑窄类型溢出；
+	// 极端值由 DAO 的 MaxInt64 守卫兜底。
 	var oldCnt int64
 	switch field {
 	case dao.UserResFieldDiamond:

@@ -49,13 +49,13 @@ func getOneTask(ctx context.Context, uid int64, ser int) (map[string]any, error)
 		return nil, err
 	}
 
-	now := int(time.Now().Unix())
+	now := time.Now().Unix()
 	var taskID int
 	needClear := false
 
 	if row == nil {
 		taskID = minID
-		_ = dao.InsertUserTask(ctx, &model.UserTask{UID: uid, Taskid: int32(taskID), Addtm: int32(now)})
+		_ = dao.InsertUserTask(ctx, &model.UserTask{UID: uid, Taskid: int32(taskID), Addtm: now})
 	} else if row.Done != 0 {
 		taskID = int(row.Taskid)
 		if taskID >= maxID {
@@ -67,7 +67,7 @@ func getOneTask(ctx context.Context, uid int64, ser int) (map[string]any, error)
 			return nil, err
 		}
 		needClear = true
-		_ = dao.InsertUserTask(ctx, &model.UserTask{UID: uid, Taskid: int32(taskID), Addtm: int32(now)})
+		_ = dao.InsertUserTask(ctx, &model.UserTask{UID: uid, Taskid: int32(taskID), Addtm: now})
 	} else {
 		taskID = int(row.Taskid)
 	}

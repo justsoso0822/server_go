@@ -11761,7 +11761,7 @@ CREATE TABLE `user_bag`  (
   `id` bigint NOT NULL AUTO_INCREMENT,
   `uid` bigint NOT NULL DEFAULT 0,
   `chapter` int NULL DEFAULT 0 COMMENT '副本id - 0-主格子',
-  `time` int NULL DEFAULT 0 COMMENT '操作更新时间',
+  `time` bigint NULL DEFAULT 0 COMMENT '操作更新时间',
   `itemid` int NULL DEFAULT 0 COMMENT '物品id, 0=空',
   `info` text CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NULL COMMENT '格子信息',
   `type` int NULL DEFAULT 0 COMMENT '格子类型,0-普通,1-道具购买',
@@ -11784,7 +11784,7 @@ CREATE TABLE `user_bag_tp`  (
   `id` bigint NOT NULL AUTO_INCREMENT,
   `uid` bigint NOT NULL,
   `chapter` int NULL DEFAULT 0 COMMENT '副本id - 0 主线',
-  `time` int NULL DEFAULT 0 COMMENT '更新时间',
+  `time` bigint NULL DEFAULT 0 COMMENT '更新时间',
   `itemid` int NULL DEFAULT 0 COMMENT '物品id, 0=空',
   `count` int NULL DEFAULT 1 COMMENT '道具数量',
   PRIMARY KEY (`id`) USING BTREE,
@@ -11844,7 +11844,7 @@ CREATE TABLE `user_loginkey`  (
   `uid` bigint NOT NULL,
   `key` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NULL DEFAULT NULL,
   `ver` int NULL DEFAULT NULL COMMENT '客户端版本号',
-  `time` int NULL DEFAULT NULL COMMENT '登录时间',
+  `time` bigint NULL DEFAULT NULL COMMENT '登录时间',
   PRIMARY KEY (`uid`) USING BTREE,
   INDEX `idx_time`(`time` ASC) USING BTREE
 ) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_general_ci ROW_FORMAT = DYNAMIC;
@@ -11996,15 +11996,15 @@ INSERT INTO `user_online` VALUES (556898, '2026-02-03 18:00:00', 82, '2026-02-03
 DROP TABLE IF EXISTS `user_res`;
 CREATE TABLE `user_res`  (
   `uid` bigint NOT NULL,
-  `gold` int NULL DEFAULT NULL,
-  `diamond` int NULL DEFAULT NULL,
-  `star` int NULL DEFAULT NULL,
-  `tili` int NULL DEFAULT NULL,
-  `tili_time` int NULL DEFAULT NULL,
-  `exp` int NULL DEFAULT NULL,
+  `gold` bigint NULL DEFAULT NULL,
+  `diamond` bigint NULL DEFAULT NULL,
+  `star` bigint NULL DEFAULT NULL,
+  `tili` bigint NULL DEFAULT NULL,
+  `tili_time` bigint NULL DEFAULT NULL,
+  `exp` bigint NULL DEFAULT NULL,
   `level` int NULL DEFAULT NULL,
   `day_conf` text CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NULL COMMENT '每日重置的数据',
-  `day_time` int NULL DEFAULT NULL COMMENT '上次重置时间',
+  `day_time` bigint NULL DEFAULT NULL COMMENT '上次重置时间',
   PRIMARY KEY (`uid`) USING BTREE
 ) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_general_ci ROW_FORMAT = DYNAMIC;
 
@@ -12025,9 +12025,9 @@ DROP TABLE IF EXISTS `user_task`;
 CREATE TABLE `user_task`  (
   `uid` bigint NOT NULL,
   `taskid` int NOT NULL,
-  `addtm` int NULL DEFAULT NULL COMMENT '添加时间',
+  `addtm` bigint NULL DEFAULT NULL COMMENT '添加时间',
   `done` tinyint NULL DEFAULT NULL COMMENT '是否完成',
-  `donetm` int NULL DEFAULT NULL COMMENT '完成时间',
+  `donetm` bigint NULL DEFAULT NULL COMMENT '完成时间',
   PRIMARY KEY (`uid`, `taskid`) USING BTREE,
   INDEX `idx_uid_taskid_addtm_done`(`uid` ASC, `taskid` ASC, `addtm` ASC, `done` ASC) USING BTREE
 ) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_general_ci ROW_FORMAT = DYNAMIC;

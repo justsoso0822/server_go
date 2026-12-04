@@ -13,11 +13,11 @@ type UserRes struct {
 	Diamond  int64  `gorm:"column:diamond;type:bigint" json:"diamond"`
 	Star     int64  `gorm:"column:star;type:bigint" json:"star"`
 	Tili     int64  `gorm:"column:tili;type:bigint" json:"tili"`
-	TiliTime int32  `gorm:"column:tili_time;type:int" json:"tili_time"`
+	TiliTime int64  `gorm:"column:tili_time;type:bigint" json:"tili_time"`
 	Exp      int64  `gorm:"column:exp;type:bigint" json:"exp"`
 	Level    int32  `gorm:"column:level;type:int" json:"level"`
-	DayConf  string `gorm:"column:day_conf;type:text;comment:每日重置的数据" json:"day_conf"` // 每日重置的数据
-	DayTime  int32  `gorm:"column:day_time;type:int;comment:上次重置时间" json:"day_time"`   // 上次重置时间
+	DayConf  string `gorm:"column:day_conf;type:text;comment:每日重置的数据" json:"day_conf"`  // 每日重置的数据
+	DayTime  int64  `gorm:"column:day_time;type:bigint;comment:上次重置时间" json:"day_time"` // 上次重置时间
 }
 
 // TableName UserRes's table name

@@ -40,7 +40,7 @@ func UserLogin(ctx context.Context, uid int64, loginKey, openid, platform, versi
 		out["user"] = user
 	} else {
 		out["newbie"] = 1
-		nowDay := int32(startOfDay(time.Now()).Unix())
+		nowDay := startOfDay(time.Now()).Unix()
 		// 事务边界在 dao.CreateUserWithRes 内部：
 		// 这里只声明「新号要建哪两行」，不出现 gorm.DB。
 		if err = dao.CreateUserWithRes(ctx,
@@ -85,7 +85,7 @@ func UserLogin(ctx context.Context, uid int64, loginKey, openid, platform, versi
 
 	ver, _ := strconv.ParseInt(version, 10, 32)
 	if err = dao.SaveUserLoginkey(ctx, &model.UserLoginkey{
-		UID: uid, Key: loginKey, Ver: int32(ver), Time: int32(time.Now().Unix()),
+		UID: uid, Key: loginKey, Ver: int32(ver), Time: time.Now().Unix(),
 	}); err != nil {
 		return nil, err
 	}
@@ -141,7 +141,7 @@ func GetUserRes(ctx context.Context, uid int64) (*model.UserRes, error) {
 	if err != nil || res == nil {
 		return nil, err
 	}
-	nowDay := int32(startOfDay(time.Now()).Unix())
+	nowDay := startOfDay(time.Now()).Unix()
 	if res.DayTime != nowDay {
 		_ = dao.UpdateUserResDayConf(ctx, uid, "", nowDay)
 		res.DayConf = ""
