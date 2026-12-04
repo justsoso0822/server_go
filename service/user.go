@@ -136,10 +136,6 @@ func UserLogin(ctx context.Context, uid int64, loginKey, openid, platform, versi
 	return out, nil
 }
 
-func GetUser(ctx context.Context, uid int64) (*model.User, error) {
-	return dao.GetUser(ctx, uid)
-}
-
 func GetUserRes(ctx context.Context, uid int64) (*model.UserRes, error) {
 	res, err := dao.GetUserRes(ctx, uid)
 	if err != nil || res == nil {
