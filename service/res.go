@@ -67,6 +67,7 @@ func UpdateRes(ctx context.Context, uid int64, items []define.ResItem, reason st
 			loaded = true
 			return nil
 		}
+		// ensureOther...
 
 		for _, it := range changes {
 			switch it.Type {
