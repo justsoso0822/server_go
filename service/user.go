@@ -143,9 +143,11 @@ func GetUserRes(ctx context.Context, uid int64) (*model.UserRes, error) {
 	}
 	nowDay := startOfDay(time.Now()).Unix()
 	if res.DayTime != nowDay {
-		_ = dao.UpdateUserResDayConf(ctx, uid, "", nowDay)
-		res.DayConf = ""
-		res.DayTime = nowDay
+		err = dao.UpdateUserResDayConf(ctx, uid, "", nowDay)
+		if err == nil {
+			res.DayConf = ""
+			res.DayTime = nowDay
+		}
 	}
 	return res, nil
 }
