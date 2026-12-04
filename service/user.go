@@ -139,7 +139,7 @@ func UserLogin(ctx context.Context, uid int64, loginKey, openid, platform, versi
 func GetUserRes(ctx context.Context, uid int64) (*model.UserRes, error) {
 	res, err := dao.GetUserRes(ctx, uid)
 	if err != nil || res == nil {
-		return res, err
+		return nil, err
 	}
 	nowDay := int32(startOfDay(time.Now()).Unix())
 	if res.DayTime != nowDay {
