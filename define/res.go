@@ -1,16 +1,8 @@
 package define
 
+// ResItem 一项资源变动。Type 取自下面的 ResType* 常量，Count 为变化量（正增负减）。
 type ResItem struct {
-	Type int `json:"type"`
-	ID   int `json:"id"`
-	Cnt  int `json:"cnt"`
+	Type  int   `json:"type"`
+	Id    int   `json:"id"`
+	Count int64 `json:"count"`
 }
-
-const (
-	ResTypeDiamond   = 1
-	ResTypeGold      = 2
-	ResTypeTili      = 3
-	ResTypeExp       = 4
-	ResTypeStar      = 5
-	ResTypeItemOther = 6
-)

@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"app/define"
 	"app/middleware"
 	"app/service"
 
@@ -14,12 +15,12 @@ func AddTili(c *gin.Context) {
 		fail(c, errParam)
 		return
 	}
-	out, err := service.UpdateTili(ctx, uid, 50, "测试增加体力")
+	out, err := service.UpdateRes(ctx, uid, []define.ResItem{{Type: 4, Count: 50}}, "测试增加体力")
 	if err != nil {
 		fail(c, err.Error())
 		return
 	}
-	ok(c, gin.H{"res": out["res"], "__add_tili": out["add_value"]})
+	ok(c, gin.H{"res": out["res"], "changes": out["changes"]})
 }
 
 func AddGold(c *gin.Context) {
@@ -29,12 +30,12 @@ func AddGold(c *gin.Context) {
 		fail(c, errParam)
 		return
 	}
-	out, err := service.UpdateGold(ctx, uid, 50, "测试增加金币")
+	out, err := service.UpdateRes(ctx, uid, []define.ResItem{{Type: 2, Count: 50}}, "测试增加金币")
 	if err != nil {
 		fail(c, err.Error())
 		return
 	}
-	ok(c, gin.H{"res": out["res"], "__add_gold": out["add_value"]})
+	ok(c, gin.H{"res": out["res"], "changes": out["changes"]})
 }
 
 func AddDiamond(c *gin.Context) {
@@ -44,10 +45,10 @@ func AddDiamond(c *gin.Context) {
 		fail(c, errParam)
 		return
 	}
-	out, err := service.UpdateDiamond(ctx, uid, 50, "测试增加钻石")
+	out, err := service.UpdateRes(ctx, uid, []define.ResItem{{Type: 1, Count: 50}}, "测试增加钻石")
 	if err != nil {
 		fail(c, err.Error())
 		return
 	}
-	ok(c, gin.H{"res": out["res"], "__add_diamond": out["add_value"]})
+	ok(c, gin.H{"res": out["res"], "changes": out["changes"]})
 }

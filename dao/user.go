@@ -191,6 +191,15 @@ func InsertUserData(ctx context.Context, d *model.UserData) error {
 	return db.Create(d).Error
 }
 
+// UpsertUserData 按 (uid, key) 主键插入或更新一条玩家数据。
+func UpsertUserData(ctx context.Context, d *model.UserData) error {
+	db, err := db(ctx)
+	if err != nil {
+		return err
+	}
+	return db.Clauses(clause.OnConflict{UpdateAll: true}).Create(d).Error
+}
+
 func GetUserItems(ctx context.Context, uid int64) ([]model.UserItem, error) {
 	db, err := db(ctx)
 	if err != nil {
