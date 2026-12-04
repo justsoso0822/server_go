@@ -25,7 +25,7 @@ func DefaultChannel() gin.HandlerFunc {
 // 从路由参数取 channel 名并注入 context。
 func Channel() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		channel := strings.TrimSpace(c.Param("channel"))
+		channel := strings.TrimSpace(GetPathParamString(c, "channel", ""))
 		if channel == "" {
 			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"code": -1, "msg": "channel missing"})
 			return

@@ -10,7 +10,7 @@ import (
 
 func UserLogin(c *gin.Context) {
 	ctx := c.Request.Context()
-	uid := middleware.GetParamInt(c, "uid", 0)
+	uid := middleware.GetParamInt64(c, "uid", 0)
 	loginKey := middleware.GetParamString(c, "login_key", "")
 	openid := middleware.GetParamString(c, "openid", "")
 	platform := middleware.GetParamString(c, "platform", "")

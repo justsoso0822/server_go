@@ -18,9 +18,8 @@ const replayWindow = 5 * time.Minute
 // 只允许挂在经过 Sign 的路由组下，否则 MustGet 会 panic。
 func ReplayGuard() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		params := c.MustGet("_params").(map[string]any)
 		sign := c.MustGet("_sign").(string)
-		tick := getParamString(params, "tick")
+		tick := GetParamString(c, "tick", "")
 		if sign == "" || tick == "" {
 			c.AbortWithStatusJSON(http.StatusOK, gin.H{"code": -1, "msg": "非法调用"})
 			return

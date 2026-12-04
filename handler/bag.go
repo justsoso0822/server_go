@@ -1,8 +1,6 @@
 package handler
 
 import (
-	"strconv"
-
 	"app/middleware"
 	"app/service"
 
@@ -11,8 +9,8 @@ import (
 
 func GetBag(c *gin.Context) {
 	ctx := c.Request.Context()
-	uid := middleware.GetParamInt(c, "uid", 0)
-	chapter, _ := strconv.Atoi(c.Param("chapter"))
+	uid := middleware.GetParamInt64(c, "uid", 0)
+	chapter := middleware.GetPathParamInt(c, "chapter", 0)
 
 	if uid == 0 {
 		fail(c, errParam)
@@ -29,8 +27,8 @@ func GetBag(c *gin.Context) {
 
 func GetBagTp(c *gin.Context) {
 	ctx := c.Request.Context()
-	uid := middleware.GetParamInt(c, "uid", 0)
-	chapter, _ := strconv.Atoi(c.Param("chapter"))
+	uid := middleware.GetParamInt64(c, "uid", 0)
+	chapter := middleware.GetPathParamInt(c, "chapter", 0)
 
 	if uid == 0 {
 		fail(c, errParam)
@@ -47,8 +45,8 @@ func GetBagTp(c *gin.Context) {
 
 func GetGrid(c *gin.Context) {
 	ctx := c.Request.Context()
-	uid := middleware.GetParamInt(c, "uid", 0)
-	chapter, _ := strconv.Atoi(c.Param("chapter"))
+	uid := middleware.GetParamInt64(c, "uid", 0)
+	chapter := middleware.GetPathParamInt(c, "chapter", 0)
 
 	if uid == 0 {
 		fail(c, errParam)

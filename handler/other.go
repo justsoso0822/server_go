@@ -10,7 +10,7 @@ import (
 
 func ResVersion(c *gin.Context) {
 	ctx := c.Request.Context()
-	key := c.Param("key")
+	key := middleware.GetPathParamString(c, "key", "")
 	if key == "" {
 		fail(c, "参数错误1")
 		return
@@ -40,7 +40,7 @@ func TestIndex(c *gin.Context) {
 
 func TestDB(c *gin.Context) {
 	ctx := c.Request.Context()
-	uid := middleware.GetParamInt(c, "uid", 0)
+	uid := middleware.GetParamInt64(c, "uid", 0)
 	if uid == 0 {
 		fail(c, errParam)
 		return
