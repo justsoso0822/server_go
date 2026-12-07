@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"crypto/hmac"
 	"net/http"
 
 	"app/config"
@@ -26,7 +27,7 @@ func Sign(cfg *config.Config) gin.HandlerFunc {
 		payload := sign.BuildParams(params)
 
 		for _, secret := range cfg.App.Keys {
-			if secret != "" && sign.SHA256Hex(payload, secret) == _sign {
+			if secret != "" && hmac.Equal([]byte(sign.SHA256Hex(payload, secret)), []byte(_sign)) {
 				c.Next()
 				return
 			}
