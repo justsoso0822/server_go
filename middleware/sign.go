@@ -4,7 +4,7 @@ import (
 	"net/http"
 
 	"app/config"
-	signutil "app/tools/sign"
+	"app/tools/sign"
 
 	"github.com/gin-gonic/gin"
 )
@@ -15,18 +15,18 @@ func Sign(cfg *config.Config) gin.HandlerFunc {
 		params := collectRequestParams(c)
 		// 存入 context 供下游中间件（ReplayGuard）复用，避免重复解析。
 		c.Set("_params", params)
-		sign := GetParamString(c, "sign", "")
-		c.Set("_sign", sign)
-		if sign == "" {
+		_sign := GetParamString(c, "sign", "")
+		c.Set("_sign", _sign)
+		if _sign == "" {
 			c.AbortWithStatusJSON(http.StatusOK, gin.H{"code": -1, "msg": "非法调用1"})
 			return
 		}
 
 		delete(params, "sign")
-		payload := signutil.BuildParams(params)
+		payload := sign.BuildParams(params)
 
 		for _, secret := range cfg.App.Keys {
-			if secret != "" && signutil.SHA256Hex(payload, secret) == sign {
+			if secret != "" && sign.SHA256Hex(payload, secret) == _sign {
 				c.Next()
 				return
 			}
