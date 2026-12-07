@@ -10,6 +10,7 @@ import (
 	"app/tools/autodb"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 func GetUserBag(ctx context.Context, uid int64, chapter int) ([]model.UserBag, error) {
@@ -66,34 +67,26 @@ func DeleteDoneUserTasks(ctx context.Context, uid int64, minID, maxID int) error
 		Delete(&model.UserTask{}).Error
 }
 
-// InsertUserOnline only inserts uid/day/tm_online and leaves tm_update to DB default.
-// user_online.tm_update is NULL DEFAULT NULL; a full struct Create may write the
-// zero time.Time value and exceed MySQL datetime's valid range.
-func InsertUserOnline(ctx context.Context, o *model.UserOnline) error {
+// UpsertUserOnlineTime 以 (uid, day) 主键做 upsert：
+// 记录不存在时插入 tm_online=delta、tm_update=tmUpdate；
+// 已存在时 tm_online 累加 delta 并刷新 tm_update。
+// MySQL 下生成 ON DUPLICATE KEY UPDATE，单条语句原子执行，避免先 UPDATE 再 INSERT 的并发竞态。
+// 累加必须用 gorm.Expr，不能 UpdateAll——后者会把 tm_online 覆盖成 delta。
+// Create 时带上 TmUpdate，避免 time.Time 零值写入 datetime 列。
+func UpsertUserOnlineTime(ctx context.Context, uid int64, day time.Time, delta int32, tmUpdate time.Time) error {
 	db, err := db(ctx)
 	if err != nil {
 		return err
 	}
-	return db.Select("uid", "day", "tm_online").Create(o).Error
-}
-
-// IncrUserOnlineTime atomically increments tm_online by delta and sets tm_update,
-// returning the number of affected rows (0 means the row does not exist).
-func IncrUserOnlineTime(ctx context.Context, uid int64, day time.Time, delta int32, tmUpdate time.Time) (int64, error) {
-	db, err := db(ctx)
-	if err != nil {
-		return 0, err
-	}
-	result := db.Model(&model.UserOnline{}).
-		Where("uid = ? AND day = ?", uid, day).
-		Updates(map[string]any{
-			"tm_online": gorm.Expr("tm_online + ?", delta),
+	return db.Clauses(clause.OnConflict{
+		DoUpdates: clause.Assignments(map[string]any{
+			// tm_online 允许 NULL，NULL + n 仍为 NULL，需要 IFNULL 兜底。
+			"tm_online": gorm.Expr("IFNULL(tm_online, 0) + ?", delta),
 			"tm_update": tmUpdate,
-		})
-	if result.Error != nil {
-		return 0, result.Error
-	}
-	return result.RowsAffected, nil
+		}),
+	}).Create(&model.UserOnline{
+		UID: uid, Day: day, TmOnline: delta, TmUpdate: tmUpdate,
+	}).Error
 }
 
 func GetPrfTaskMinMax(ctx context.Context, ser int) (minID, maxID int, err error) {
