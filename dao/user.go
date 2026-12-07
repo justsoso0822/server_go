@@ -66,35 +66,16 @@ func CreateUserWithRes(ctx context.Context, u *model.User, r *model.UserRes) err
 	})
 }
 
-type UserResField string
-
-const (
-	UserResFieldDiamond UserResField = "diamond"
-	UserResFieldGold    UserResField = "gold"
-	UserResFieldTili    UserResField = "tili"
-	UserResFieldExp     UserResField = "exp"
-	UserResFieldStar    UserResField = "star"
-)
-
-func UpdateUserResField(ctx context.Context, uid int64, resField UserResField, value int64) error {
-	colName := string(resField)
-	switch resField {
-	case UserResFieldDiamond, UserResFieldGold, UserResFieldTili, UserResFieldExp, UserResFieldStar:
-	default:
-		return errors.New("invalid user resource field")
-	}
-	db, err := db(ctx)
-	if err != nil {
-		return err
-	}
-	return db.Model(&model.UserRes{}).Where("uid = ?", uid).Update(colName, value).Error
-}
-
 // 原子地增减用户资源，delta 为正表示增加、负表示减少。
 // 即使上层锁失效，数据库层面也会通过 WHERE 守卫确保余额不为负且不超 int32 上限，
 // 并发写入是安全的：MySQL UPDATE 会对匹配的行加行锁串行执行。
-func IncrUserResField(ctx context.Context, uid int64, field UserResField, delta int64) error {
-	colName := string(field)
+func IncrUserResField(ctx context.Context, uid int64, colName string, delta int64) error {
+	// 列名会拼进 SQL，只允许固定白名单，避免调用方误传外部输入造成注入。
+	switch colName {
+	case "diamond", "gold", "tili", "exp", "star":
+	default:
+		return errors.New("invalid user resource field")
+	}
 	db, err := db(ctx)
 	if err != nil {
 		return err

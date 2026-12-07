@@ -76,7 +76,7 @@ func UpdateRes(ctx context.Context, uid int64, items []define.ResItem, reason st
 					return e
 				}
 				before := res.Diamond
-				if e := dao.IncrUserResField(txCtx, uid, dao.UserResFieldDiamond, it.Count); e != nil {
+				if e := dao.IncrUserResField(txCtx, uid, "diamond", it.Count); e != nil {
 					return fmt.Errorf("钻石: %w", e)
 				}
 				res.Diamond += it.Count
@@ -86,7 +86,7 @@ func UpdateRes(ctx context.Context, uid int64, items []define.ResItem, reason st
 					return e
 				}
 				before := res.Gold
-				if e := dao.IncrUserResField(txCtx, uid, dao.UserResFieldGold, it.Count); e != nil {
+				if e := dao.IncrUserResField(txCtx, uid, "gold", it.Count); e != nil {
 					return fmt.Errorf("金币: %w", e)
 				}
 				res.Gold += it.Count
@@ -96,7 +96,7 @@ func UpdateRes(ctx context.Context, uid int64, items []define.ResItem, reason st
 					return e
 				}
 				before := res.Exp
-				if e := dao.IncrUserResField(txCtx, uid, dao.UserResFieldExp, it.Count); e != nil {
+				if e := dao.IncrUserResField(txCtx, uid, "exp", it.Count); e != nil {
 					return fmt.Errorf("经验: %w", e)
 				}
 				res.Exp += it.Count
@@ -106,7 +106,7 @@ func UpdateRes(ctx context.Context, uid int64, items []define.ResItem, reason st
 					return e
 				}
 				before := res.Tili
-				if e := dao.IncrUserResField(txCtx, uid, dao.UserResFieldTili, it.Count); e != nil {
+				if e := dao.IncrUserResField(txCtx, uid, "tili", it.Count); e != nil {
 					return fmt.Errorf("体力: %w", e)
 				}
 				res.Tili += it.Count
@@ -116,7 +116,7 @@ func UpdateRes(ctx context.Context, uid int64, items []define.ResItem, reason st
 					return e
 				}
 				before := res.Star
-				if e := dao.IncrUserResField(txCtx, uid, dao.UserResFieldStar, it.Count); e != nil {
+				if e := dao.IncrUserResField(txCtx, uid, "star", it.Count); e != nil {
 					return fmt.Errorf("星星: %w", e)
 				}
 				res.Star += it.Count
