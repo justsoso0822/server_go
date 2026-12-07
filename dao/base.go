@@ -29,7 +29,7 @@ func WithTx(ctx context.Context, fn func(ctx context.Context) error) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if _, ok := txFrom(ctx); ok {
+	if _, ok := txFromContext(ctx); ok {
 		return fn(ctx)
 	}
 	db, err := autodb.DB(ctx)
@@ -41,7 +41,7 @@ func WithTx(ctx context.Context, fn func(ctx context.Context) error) error {
 	})
 }
 
-func txFrom(ctx context.Context) (*gorm.DB, bool) {
+func txFromContext(ctx context.Context) (*gorm.DB, bool) {
 	if ctx == nil {
 		return nil, false
 	}
@@ -51,7 +51,7 @@ func txFrom(ctx context.Context) (*gorm.DB, bool) {
 
 // db 优先返回 ctx 中绑定的事务，否则按渠道取连接池。
 func db(ctx context.Context) (*gorm.DB, error) {
-	if tx, ok := txFrom(ctx); ok {
+	if tx, ok := txFromContext(ctx); ok {
 		return tx, nil
 	}
 	return autodb.DB(ctx)
