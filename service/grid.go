@@ -4,10 +4,12 @@ import (
 	"context"
 	"fmt"
 	"sync"
+
+	"app/define"
 )
 
-func GetGrid(ctx context.Context, uid int64, chapter int) (map[string]any, error) {
-	out := map[string]any{}
+func GetGrid(ctx context.Context, uid int64, chapter int) (define.Obj, error) {
+	out := define.Obj{}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	var firstErr error

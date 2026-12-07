@@ -5,14 +5,15 @@ import (
 	"time"
 
 	"app/dao"
+	"app/define"
 	"app/state"
 	"app/tools/autodb"
 	secretutil "app/tools/secret"
 )
 
-func GetResVersion(ctx context.Context, key string) (map[string]any, error) {
+func GetResVersion(ctx context.Context, key string) (define.Obj, error) {
 	if !secretutil.CheckSecret(key) {
-		return map[string]any{"code": -1, "msg": "参数错误2"}, nil
+		return define.Obj{"code": -1, "msg": "参数错误2"}, nil
 	}
 
 	rc, err := autodb.Redis(ctx)
@@ -26,12 +27,12 @@ func GetResVersion(ctx context.Context, key string) (map[string]any, error) {
 		return nil, err
 	}
 	if !ok {
-		return map[string]any{"code": -1036, "msg": "get_res_version: 不能重复调用"}, nil
+		return define.Obj{"code": -1036, "msg": "get_res_version: 不能重复调用"}, nil
 	}
 
 	ver, err := dao.GetMemConfigValue(ctx, 50)
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"code": 0, "ver": ver}, nil
+	return define.Obj{"code": 0, "ver": ver}, nil
 }

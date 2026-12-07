@@ -21,14 +21,14 @@ import (
 // 返回 map：
 //   - "changes": []define.ResItem 合并后的净变化（Id 留空）
 //   - "res":     *model.UserRes   更新后的资源快照（没有资源变更时不返回）
-func UpdateRes(ctx context.Context, uid int64, items []define.ResItem, reason string, extra ...func(ctx context.Context) error) (map[string]any, error) {
+func UpdateRes(ctx context.Context, uid int64, items []define.ResItem, reason string, extra ...func(ctx context.Context) error) (define.Obj, error) {
 	changes, err := mergeResItems(items)
 	if err != nil {
 		return nil, err
 	}
 	// 既没有资源变化、也没有额外操作，才短路。
 	if len(changes) == 0 && len(extra) == 0 {
-		return map[string]any{"changes": []define.ResItem{}}, nil
+		return define.Obj{"changes": []define.ResItem{}}, nil
 	}
 
 	// Redis 锁放在事务外：锁失败直接返回，不应该先占用数据库行锁。
@@ -144,7 +144,7 @@ func UpdateRes(ctx context.Context, uid int64, items []define.ResItem, reason st
 		TraceRes(ctx, uid, t.before, t.after, t.name, reason)
 	}
 
-	out := map[string]any{"changes": changes}
+	out := define.Obj{"changes": changes}
 	if res != nil {
 		out["res"] = res
 	}

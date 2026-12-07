@@ -7,10 +7,11 @@ import (
 
 	"app/dao"
 	"app/dao/model"
+	"app/define"
 	"app/tools"
 )
 
-func InitTasks(ctx context.Context, uid int64) ([]map[string]any, error) {
+func InitTasks(ctx context.Context, uid int64) ([]define.Obj, error) {
 	confStr, err := dao.GetUserDataValue(ctx, uid, "task_conf")
 	if err != nil {
 		return nil, err
@@ -21,7 +22,7 @@ func InitTasks(ctx context.Context, uid int64) ([]map[string]any, error) {
 	}
 
 	serList := tools.PickNumbers(confStr)
-	var arr []map[string]any
+	var arr []define.Obj
 	for _, ser := range serList {
 		task, e := getOneTask(ctx, uid, ser)
 		if e != nil {
@@ -35,7 +36,7 @@ func InitTasks(ctx context.Context, uid int64) ([]map[string]any, error) {
 	return arr, nil
 }
 
-func getOneTask(ctx context.Context, uid int64, ser int) (map[string]any, error) {
+func getOneTask(ctx context.Context, uid int64, ser int) (define.Obj, error) {
 	minID, maxID, err := dao.GetPrfTaskMinMax(ctx, ser)
 	if err != nil {
 		return nil, err
@@ -83,7 +84,7 @@ func getOneTask(ctx context.Context, uid int64, ser int) (map[string]any, error)
 	if err != nil || t == nil {
 		return nil, err
 	}
-	return map[string]any{
+	return define.Obj{
 		"id":         t.ID,
 		"ser":        t.Ser,
 		"tid":        t.Tid,

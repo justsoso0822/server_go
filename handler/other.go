@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"app/define"
 	"app/middleware"
 	"app/service"
 	"app/tools/autodb"
@@ -30,7 +31,7 @@ func TestIndex(c *gin.Context) {
 		fail(c, err.Error())
 		return
 	}
-	var rows []map[string]any
+	var rows []define.Obj
 	db.Raw(`SELECT u.uid, u.openid, log.time FROM user u
 		LEFT JOIN log_login log ON u.uid = log.uid
 		WHERE u.uid = ?
@@ -50,7 +51,7 @@ func TestDB(c *gin.Context) {
 		fail(c, err.Error())
 		return
 	}
-	var row map[string]any
+	var row define.Obj
 	db.Raw("SELECT * FROM user WHERE uid = ?", uid).Scan(&row)
 	ok(c, row)
 }

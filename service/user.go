@@ -9,11 +9,12 @@ import (
 
 	"app/dao"
 	"app/dao/model"
+	"app/define"
 	"app/state"
 	"app/tools/autodb"
 )
 
-func UserLogin(ctx context.Context, uid int64, loginKey, openid, platform, version string) (map[string]any, error) {
+func UserLogin(ctx context.Context, uid int64, loginKey, openid, platform, version string) (define.Obj, error) {
 	if openid == "" {
 		return nil, fmt.Errorf("参数错误: openid 必填")
 	}
@@ -25,7 +26,7 @@ func UserLogin(ctx context.Context, uid int64, loginKey, openid, platform, versi
 	}
 	defer func() { _ = state.Unlock(ctx, lockKey, token) }()
 
-	out := map[string]any{"uid": uid}
+	out := define.Obj{"uid": uid}
 
 	user, err := dao.GetUser(ctx, uid)
 	if err != nil {

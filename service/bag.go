@@ -6,22 +6,23 @@ import (
 	"time"
 
 	"app/dao"
+	"app/define"
 )
 
-func GetUserBag(ctx context.Context, uid int64, chapter int) (map[string]any, error) {
+func GetUserBag(ctx context.Context, uid int64, chapter int) (define.Obj, error) {
 	rows, err := dao.GetUserBag(ctx, uid, chapter)
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"uid": uid, "chapter": chapter, "bag": rows}, nil
+	return define.Obj{"uid": uid, "chapter": chapter, "bag": rows}, nil
 }
 
-func GetUserBagTp(ctx context.Context, uid int64, chapter int) (map[string]any, error) {
+func GetUserBagTp(ctx context.Context, uid int64, chapter int) (define.Obj, error) {
 	rows, err := dao.GetUserBagTp(ctx, uid, chapter)
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"uid": uid, "chapter": chapter, "bag": rows}, nil
+	return define.Obj{"uid": uid, "chapter": chapter, "bag": rows}, nil
 }
 
 func GameOnline(ctx context.Context, uid int64, seconds int64) error {
