@@ -56,16 +56,13 @@ func InsertUserRes(ctx context.Context, r *model.UserRes) error {
 
 // CreateUserWithRes 在一个事务里创建账号与初始资源。
 // 事务边界留在 DAO：service 只表达「新号要建哪两行」，不接触 gorm 的 Transaction API。
+// 用 WithTx 而不是 db.Transaction：被外层事务调用时会复用当前事务，而不是再开一个 savepoint。
 func CreateUserWithRes(ctx context.Context, u *model.User, r *model.UserRes) error {
-	db, err := db(ctx)
-	if err != nil {
-		return err
-	}
-	return db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Create(u).Error; err != nil {
+	return WithTx(ctx, func(txCtx context.Context) error {
+		if err := InsertUser(txCtx, u); err != nil {
 			return err
 		}
-		return tx.Create(r).Error
+		return InsertUserRes(txCtx, r)
 	})
 }
 
