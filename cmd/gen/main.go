@@ -69,28 +69,39 @@ func run() error {
 
 	g.UseDB(db)
 
-	models := generateModels(g, tables)
+	count, err := generateModels(g, db, tables)
+	if err != nil {
+		return err
+	}
 	g.Execute()
 
 	if err := writePackageDoc(outPath, "model", "Package model provides generated database model structs."); err != nil {
 		return err
 	}
 
-	fmt.Printf("generated %d model(s) into %s\n", len(models), outPath)
+	fmt.Printf("generated %d model(s) into %s\n", count, outPath)
 	return nil
 }
 
-func generateModels(g *gen.Generator, tables string) []any {
+// generateModels 注册要生成的表并返回实际生成的模型数。
+// GenerateModel 在表名为空时返回 nil，计数时跳过。
+func generateModels(g *gen.Generator, db *gorm.DB, tables string) (int, error) {
 	items := splitCSV(tables)
 	if len(items) == 0 {
-		return g.GenerateAllTable()
+		all, err := db.Migrator().GetTables()
+		if err != nil {
+			return 0, fmt.Errorf("list tables: %w", err)
+		}
+		items = all
 	}
 
-	models := make([]any, 0, len(items))
+	count := 0
 	for _, table := range items {
-		models = append(models, g.GenerateModel(table))
+		if g.GenerateModel(table) != nil {
+			count++
+		}
 	}
-	return models
+	return count, nil
 }
 
 func splitCSV(s string) []string {
