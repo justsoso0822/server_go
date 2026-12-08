@@ -12,7 +12,7 @@ app:
 
 database:
   default:
-    link: "mysql:root:root@tcp(mysql:3306)/game_db_1?charset=utf8mb4&parseTime=true&loc=Local"
+    dsn: "root:root@tcp(mysql:3306)/game_db_1?charset=utf8mb4&parseTime=true&loc=Local"
     debug: true
     maxIdle: 50
     maxOpen: 60

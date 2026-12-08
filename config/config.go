@@ -33,7 +33,7 @@ type AppConfig struct {
 }
 
 type DatabaseConfig struct {
-	Link          string `mapstructure:"link"`
+	DSN           string `mapstructure:"dsn"`
 	Debug         bool   `mapstructure:"debug"`
 	Cache         bool   `mapstructure:"cache"`
 	MaxIdle       int    `mapstructure:"maxIdle"`

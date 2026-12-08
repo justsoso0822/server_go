@@ -117,11 +117,9 @@ func Init(cfg *config.Config, log *slog.Logger) error {
 }
 
 func openDB(name string, cfg config.DatabaseConfig, log *slog.Logger) (*gorm.DB, error) {
-	dsn := strings.TrimPrefix(cfg.Link, "mysql:")
-
 	// gorm.Open 返回的是带连接池管理能力的 *gorm.DB。真正的池参数在下面通过 db.DB()
 	// 拿到底层 *sql.DB 后配置；GORM 本身不负责 MaxOpen/MaxIdle 这些细节。
-	db, err := gorm.Open(mysql.Open(dsn), &gorm.Config{
+	db, err := gorm.Open(mysql.Open(cfg.DSN), &gorm.Config{
 		// 自定义 logger 实现 GORM logger.Interface，可以把慢查询、错误 SQL 与 request_id 关联起来。
 		Logger: newGormLogger(log, name, cfg.Debug, cfg.SlowThreshold),
 	})

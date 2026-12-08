@@ -30,7 +30,7 @@ func run() error {
 	var outPath string
 	var tables string
 
-	flag.StringVar(&dsn, "dsn", strings.TrimSpace(os.Getenv("GEN_DSN")), "MySQL DSN. If empty, read from config database.<channel>.link")
+	flag.StringVar(&dsn, "dsn", strings.TrimSpace(os.Getenv("GEN_DSN")), "MySQL DSN. If empty, read from config database.<channel>.dsn")
 	flag.StringVar(&channel, "channel", "default", "database channel name from config")
 	flag.StringVar(&outPath, "out", defaultOutPath, "generated model output path")
 	flag.StringVar(&tables, "tables", "", "comma-separated table names. Empty means all tables")
@@ -45,7 +45,7 @@ func run() error {
 		if !ok {
 			return fmt.Errorf("database channel %q not found", channel)
 		}
-		dsn = strings.TrimPrefix(dbCfg.Link, "mysql:")
+		dsn = dbCfg.DSN
 	}
 
 	db, err := gorm.Open(mysql.Open(dsn), &gorm.Config{})
