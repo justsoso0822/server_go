@@ -17,6 +17,10 @@ import (
 
 const defaultOutPath = "./dao/model"
 
+// defaultConfigFile 是 APP_CONFIG_FILE 的兜底值，只写文件名：
+// config.Load 会在 manifest/config 和当前目录下按这个文件名查找。
+const defaultConfigFile = "config.yaml"
+
 func main() {
 	if err := run(); err != nil {
 		fmt.Fprintf(os.Stderr, "%v\n", err)
@@ -37,6 +41,10 @@ func run() error {
 	flag.Parse()
 
 	if dsn == "" {
+		// 外部已设置 APP_CONFIG_FILE 时不覆盖，保留按环境切换配置的能力。
+		if _, ok := os.LookupEnv("APP_CONFIG_FILE"); !ok {
+			os.Setenv("APP_CONFIG_FILE", defaultConfigFile)
+		}
 		cfg, err := config.Load()
 		if err != nil {
 			return err
