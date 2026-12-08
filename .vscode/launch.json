@@ -29,6 +29,19 @@
       "console": "integratedTerminal"
     },
     {
+      "name": "Launch gen tool",
+      "type": "go",
+      "request": "launch",
+      "mode": "auto",
+      "program": "${workspaceFolder}/cmd/gen/main.go",
+      "cwd": "${workspaceFolder}",
+      "env": {
+        "GO111MODULE": "on"
+      },
+      "args": [],
+      "console": "integratedTerminal"
+    },
+    {
       "name": "Debug scratch main",
       "type": "go",
       "request": "launch",
