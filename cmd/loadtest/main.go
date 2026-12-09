@@ -35,7 +35,6 @@ func main() {
 	fmt.Printf("压测配置: 并发=%d, 时长=%ds, URL=%s\n\n", *concurrency, *duration, *url)
 
 	stats := &Stats{}
-	done := make(chan struct{})
 	var wg sync.WaitGroup
 
 	startTime := time.Now()
@@ -100,12 +99,7 @@ func main() {
 		}()
 	}
 
-	go func() {
-		wg.Wait()
-		close(done)
-	}()
-
-	<-done
+	wg.Wait()
 	elapsed := time.Since(startTime)
 
 	fmt.Printf("\n=== 压测结果 ===\n")
