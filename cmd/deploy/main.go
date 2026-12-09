@@ -228,6 +228,8 @@ func run() {
 		deploy()
 	case "status":
 		status()
+	case "tags":
+		listTags()
 	case "start-local-db":
 		ensureNoExtraArgs(cmd)
 		startLocalDB()
@@ -241,13 +243,14 @@ func run() {
 
 // 输出命令行帮助信息。
 func printUsage() {
-	fmt.Println(`Usage: go run cmd/deploy/main.go <command> <env> [options]
+	fmt.Println(`Usage: go run ./cmd/deploy <command> <env> [options]
 
 Commands:
   build <env> [version=xxx]         构建镜像
   push <env> [version=xxx]          推送镜像
   deploy <env> [version=xxx] [-f]   部署（蓝绿切换，构建失败会保留旧实例）
   status [env]                      查看容器状态
+  tags <env>                        列出远程镜像仓库的版本标签
   start-local-db                    启动本地数据库
   stop-local-db                     停止本地数据库
 
@@ -272,17 +275,20 @@ Common config from .env.<env>:
   DEPLOY_CUTOVER_CONFIRMATIONS     连续命中新颜色次数
   DEPLOY_DRAIN_TIMEOUT_SECONDS     旧实例排水超时
   DEPLOY_KEEP_IMAGES               本地保留镜像数量
+  IMAGE_REGISTRY_USERNAME          查询远程 tag 的仓库用户名，缺省读 docker login 凭证
+  IMAGE_REGISTRY_PASSWORD          查询远程 tag 的仓库密码
 
 Examples:
-  go run main.go                                         # 本地开发，自动使用 config.yaml
-  go run cmd/deploy/main.go start-local-db               # 启动本地数据库
-  go run cmd/deploy/main.go build local                  # 构建本地镜像
-  go run cmd/deploy/main.go build test version=v1.2.3    # 构建测试镜像并指定版本
-  go run cmd/deploy/main.go push local                   # 推送本地镜像，默认 version=1.0.0
-  go run cmd/deploy/main.go push test version=v1.2.3     # 推送测试镜像并指定版本
-  go run cmd/deploy/main.go deploy test version=v1.2.3   # 部署到测试环境
-  go run cmd/deploy/main.go deploy local -f              # 强制替换本地网关后部署
-  go run cmd/deploy/main.go status local                 # 查看本地容器状态`)
+  go run main.go                                 # 本地开发，自动使用 config.yaml
+  go run ./cmd/deploy start-local-db             # 启动本地数据库
+  go run ./cmd/deploy build local                # 构建本地镜像
+  go run ./cmd/deploy build test version=v1.2.3  # 构建测试镜像并指定版本
+  go run ./cmd/deploy push local                 # 推送本地镜像，默认 version=1.0.0
+  go run ./cmd/deploy push test version=v1.2.3   # 推送测试镜像并指定版本
+  go run ./cmd/deploy deploy test version=v1.2.3 # 部署到测试环境
+  go run ./cmd/deploy deploy local -f            # 强制替换本地网关后部署
+  go run ./cmd/deploy status local               # 查看本地容器状态
+  go run ./cmd/deploy tags test                  # 查看测试仓库的全部版本标签`)
 }
 
 // 解析命令行参数，返回环境名和选项键值对（version=xxx, -f 等）。
