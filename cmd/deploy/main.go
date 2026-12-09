@@ -31,29 +31,98 @@ import (
 	"time"
 )
 
+// 部署工具的默认值。每条注释写明：
+//   - 常量的用途；
+//   - 能覆盖它的配置键（.env.<env> 文件键，或构建时的进程环境变量）；
+//   - 实际引用它的函数。
 const (
-	defaultAppName               = "server-go"
-	defaultLocalVersion          = "1.0.0"
-	defaultGatewayHostPort       = "7001"
-	defaultGatewayInternalPort   = "7001"
-	defaultAppPort               = "7001"
-	defaultDashboardPort         = "18080"
-	defaultHealthTimeoutSeconds  = 60
+	// defaultAppName 应用名，同时是容器名前缀（server-go-blue / server-go-green）。
+	// 覆盖键：APP_NAME；使用于 loadDeployConfig、getAppName。
+	defaultAppName = "server-go"
+
+	// defaultLocalVersion local 环境不传 -version 时的版本号。
+	// 无覆盖键；使用于 getVersion（local 以外必须显式指定版本）。
+	defaultLocalVersion = "1.0.0"
+
+	// defaultGatewayPublishedPort Traefik 网关发布到宿主机的端口（published port），也是健康探测入口。
+	// 覆盖键：GATEWAY_PUBLISHED_PORT；使用于 status、loadDeployConfig。
+	defaultGatewayPublishedPort = "7001"
+
+	// defaultGatewayContainerPort Traefik 容器内的 entrypoint 端口（container port）。
+	// 覆盖键：GATEWAY_CONTAINER_PORT；使用于 loadDeployConfig。
+	defaultGatewayContainerPort = "7001"
+
+	// defaultAppPort 应用容器内 HTTP 端口，需与 Traefik 后端端口一致。
+	// 覆盖键：APP_PORT；使用于 loadDeployConfig。
+	defaultAppPort = "7001"
+
+	// defaultDashboardPort Traefik Dashboard 在宿主机上的端口。
+	// 覆盖键：TRAEFIK_DASHBOARD_PORT；使用于 loadDeployConfig。
+	defaultDashboardPort = "18080"
+
+	// defaultHealthTimeoutSeconds 等待新容器通过健康检查的最长秒数。
+	// 覆盖键：DEPLOY_HEALTH_TIMEOUT_SECONDS；使用于 waitForHealthy。
+	defaultHealthTimeoutSeconds = 60
+
+	// defaultCutoverTimeoutSeconds 确认网关已切到新颜色的最长秒数。
+	// 覆盖键：DEPLOY_CUTOVER_TIMEOUT_SECONDS；使用于 confirmGatewayRoute。
 	defaultCutoverTimeoutSeconds = 30
-	defaultCutoverConfirmations  = 9
-	defaultDrainTimeoutSeconds   = 15
-	defaultKeepImages            = 10
-	defaultImageSource           = "remote"
-	defaultTraefikComposeFile    = "manifest/docker/compose/traefik.yaml"
-	defaultTraefikDashboardFile  = "manifest/docker/compose/traefik.dashboard.yaml"
-	defaultDockerfile            = "manifest/docker/Dockerfile"
-	defaultLocalDBComposeFile    = "manifest/docker/compose/local.yaml"
-	defaultComposeDir            = "manifest/docker/compose"
-	defaultLockTimeoutMinutes    = 30
-	defaultGoProxy               = "https://proxy.golang.org,direct"
-	defaultGoSumDB               = "sum.golang.org"
-	defaultGoPrivate             = ""
-	defaultGetOutputTimeout      = 60 * time.Second
+
+	// defaultCutoverConfirmations 网关连续命中新颜色的最少探测次数。
+	// 覆盖键：DEPLOY_CUTOVER_CONFIRMATIONS；使用于 confirmGatewayRoute。
+	defaultCutoverConfirmations = 9
+
+	// defaultDrainTimeoutSeconds 等待旧容器排空在途请求的最长秒数。
+	// 覆盖键：DEPLOY_DRAIN_TIMEOUT_SECONDS；使用于 waitForDrain。
+	defaultDrainTimeoutSeconds = 15
+
+	// defaultKeepImages 镜像清理时保留的最新版本数量。
+	// 覆盖键：DEPLOY_KEEP_IMAGES；使用于 cleanupOldImages。
+	defaultKeepImages = 10
+
+	// defaultImageSource 镜像来源：local（现场构建）或 remote（拉取仓库镜像）。
+	// 覆盖键：IMAGE_SOURCE；使用于 imageSourceConfig。
+	defaultImageSource = "remote"
+
+	// defaultTraefikComposeFile Traefik 网关的 compose 文件路径。
+	// 覆盖键：TRAEFIK_COMPOSE_FILE；使用于 loadDeployConfig（ensureGateway 读取该字段）。
+	defaultTraefikComposeFile = "manifest/docker/compose/traefik.yaml"
+
+	// defaultTraefikDashboardFile Dashboard 的 compose overlay 文件路径。
+	// 覆盖键：TRAEFIK_DASHBOARD_COMPOSE_FILE；使用于 loadDeployConfig。
+	defaultTraefikDashboardFile = "manifest/docker/compose/traefik.dashboard.yaml"
+
+	// defaultDockerfile 构建应用镜像使用的 Dockerfile 路径。
+	// 覆盖键：DOCKERFILE；使用于 loadDeployConfig（buildImage 读取该字段）。
+	defaultDockerfile = "manifest/docker/Dockerfile"
+
+	// defaultLocalDBComposeFile 本地 MySQL/Redis 的 compose 文件路径。
+	// 覆盖键：LOCAL_DB_COMPOSE_FILE；使用于 loadDeployConfig（startLocalDB 读取该字段）。
+	defaultLocalDBComposeFile = "manifest/docker/compose/local.yaml"
+
+	// defaultComposeDir blue/green 槽位 compose 文件所在目录。
+	// 覆盖键：COMPOSE_DIR；使用于 loadDeployConfig（composeFile 拼接该目录）。
+	defaultComposeDir = "manifest/docker/compose"
+
+	// defaultLockTimeoutMinutes 部署锁超过该分钟数视为陈旧锁并自动清理。
+	// 无覆盖键；使用于 handleExistingDeployLock。
+	defaultLockTimeoutMinutes = 30
+
+	// defaultGoProxy 构建镜像时传给 go mod download 的模块代理。
+	// 覆盖键：进程环境变量 GOPROXY；使用于 buildImage 的 --build-arg。
+	defaultGoProxy = "https://proxy.golang.org,direct"
+
+	// defaultGoSumDB 构建镜像时校验模块校验和所用的数据库。
+	// 覆盖键：进程环境变量 GOSUMDB；使用于 buildImage 的 --build-arg。
+	defaultGoSumDB = "sum.golang.org"
+
+	// defaultGoPrivate 构建镜像时跳过代理与校验的私有模块前缀。
+	// 覆盖键：进程环境变量 GOPRIVATE；使用于 buildImage 的 --build-arg。
+	defaultGoPrivate = ""
+
+	// defaultGetOutputTimeout 执行外部命令（docker 等）的默认超时，防止部署挂死。
+	// 无覆盖键；使用于 getOutput、getOutputWithError。
+	defaultGetOutputTimeout = 60 * time.Second
 )
 
 var registryByEnv = map[string]string{
@@ -88,8 +157,8 @@ type deployConfig struct {
 	AppPort                 string
 	Registry                string
 	ImageSource             string
-	GatewayHostPort         string
-	GatewayInternalPort     string
+	GatewayPublishedPort    string
+	GatewayContainerPort    string
 	DashboardPort           string
 	DashboardEnabled        bool
 	HealthTimeout           time.Duration
@@ -195,8 +264,8 @@ Common config from .env.<env>:
   IMAGE_REGISTRY                   镜像仓库，未配置时按环境使用默认仓库
   IMAGE_NAME                       镜像名称，默认 server-go
   IMAGE_SOURCE                     local 或 remote
-  HOST_GATEWAY_PORT                网关宿主机端口
-  GATEWAY_INTERNAL_PORT            Traefik 容器内入口端口
+  GATEWAY_PUBLISHED_PORT           网关发布到宿主机的端口
+  GATEWAY_CONTAINER_PORT           Traefik 容器内入口端口
   APP_PORT                         应用容器内 HTTP 端口
   DEPLOY_HEALTH_TIMEOUT_SECONDS    新实例健康检查超时
   DEPLOY_CUTOVER_TIMEOUT_SECONDS   切流确认超时
@@ -335,7 +404,7 @@ func deploy() {
 	}
 
 	fmt.Printf("\n[release] SUCCESS: %s now served by %s (version=%s)\n", cfg.Env, targetColor, cfg.Version)
-	fmt.Printf("Gateway: http://localhost:%s\n", cfg.GatewayHostPort)
+	fmt.Printf("Gateway: http://localhost:%s\n", cfg.GatewayPublishedPort)
 	if cfg.DashboardEnabled {
 		fmt.Printf("Traefik Dashboard: http://localhost:%s/dashboard/\n", cfg.DashboardPort)
 	}
@@ -373,14 +442,10 @@ func status() {
 	if len(containerNames) > 0 {
 		fmt.Println("\n[Versions]")
 		for _, name := range containerNames {
-			version, err := getContainerEnv(name, "APP_VERSION")
-			if err != nil {
-				panic(fmt.Errorf("read APP_VERSION from %s: %w", name, err))
-			}
-			color, err := getContainerEnv(name, "APP_COLOR")
-			if err != nil {
-				panic(fmt.Errorf("read APP_COLOR from %s: %w", name, err))
-			}
+			// gateway/mysql/redis 没有这些变量，printenv 返回非零退出码；
+			// status 是诊断命令，读不到就显示 unknown/-，不要因此中断。
+			version, _ := getContainerEnv(name, "APP_VERSION")
+			color, _ := getContainerEnv(name, "APP_COLOR")
 			if version == "" {
 				version = "unknown"
 			}
@@ -392,9 +457,9 @@ func status() {
 	}
 
 	fmt.Println("\n[Gateway Route]")
-	gatewayPort := defaultGatewayHostPort
+	gatewayPort := defaultGatewayPublishedPort
 	if env != "" {
-		gatewayPort = getEnvVar(projectPath(fmt.Sprintf(".env.%s", env)), "HOST_GATEWAY_PORT", defaultGatewayHostPort)
+		gatewayPort = getEnvVar(projectPath(fmt.Sprintf(".env.%s", env)), "GATEWAY_PUBLISHED_PORT", defaultGatewayPublishedPort)
 	}
 	activeColor, err := gatewayActiveColor(gatewayPort)
 	if err != nil {
@@ -442,21 +507,21 @@ func ensureGateway(cfg deployConfig) {
 	if err != nil {
 		panic(fmt.Errorf("failed to inspect gateway: %w", err))
 	}
-	currentGatewayHostPort := getGatewayHostPort(cfg)
+	currentGatewayPublishedPort := getGatewayPublishedPort(cfg)
 	args := traefikComposeArgs(cfg)
 
 	switch {
 	case !gatewayRunning:
 		mustRun("docker", append(args, "up", "-d")...)
 		waitForGatewayHealthy(cfg)
-	case currentGatewayHostPort == cfg.GatewayHostPort:
-		fmt.Printf("[release] gateway already aligned on host port %s\n", cfg.GatewayHostPort)
+	case currentGatewayPublishedPort == cfg.GatewayPublishedPort:
+		fmt.Printf("[release] gateway already aligned on host port %s\n", cfg.GatewayPublishedPort)
 	case cfg.ForceGatewayReplacement:
-		fmt.Printf("[release] gateway config mismatch: current gateway=%s, desired gateway=%s, force replacing gateway\n", currentGatewayHostPort, cfg.GatewayHostPort)
+		fmt.Printf("[release] gateway config mismatch: current gateway=%s, desired gateway=%s, force replacing gateway\n", currentGatewayPublishedPort, cfg.GatewayPublishedPort)
 		mustRun("docker", append(args, "up", "-d", "--force-recreate")...)
 		waitForGatewayHealthy(cfg)
 	default:
-		panic(fmt.Errorf("ERROR: gateway config mismatch: current gateway=%s, desired gateway=%s\nRefusing to replace gateway automatically. Re-run with -f to force replace the gateway.", currentGatewayHostPort, cfg.GatewayHostPort))
+		panic(fmt.Errorf("ERROR: gateway config mismatch: current gateway=%s, desired gateway=%s\nRefusing to replace gateway automatically. Re-run with -f to force replace the gateway.", currentGatewayPublishedPort, cfg.GatewayPublishedPort))
 	}
 }
 
@@ -538,7 +603,7 @@ func writeReleaseEnvFile(cfg deployConfig) string {
 		fmt.Sprintf("APP_IMAGE=%s", formatImageName(cfg.AppName, cfg.Registry, cfg.Version)),
 		fmt.Sprintf("APP_VERSION=%s", cfg.Version),
 		fmt.Sprintf("APP_PORT=%s", cfg.AppPort),
-		fmt.Sprintf("GATEWAY_INTERNAL_PORT=%s", cfg.GatewayInternalPort),
+		fmt.Sprintf("GATEWAY_CONTAINER_PORT=%s", cfg.GatewayContainerPort),
 	}
 	extra := "\n" + strings.Join(releaseEnv, "\n") + "\n"
 	if _, err := file.WriteString(extra); err != nil {
@@ -561,7 +626,7 @@ func detectDeploymentColors(cfg deployConfig) (string, string) {
 
 	switch {
 	case blueRunning && greenRunning:
-		active, err := gatewayActiveColor(cfg.GatewayHostPort)
+		active, err := gatewayActiveColor(cfg.GatewayPublishedPort)
 		if err != nil {
 			panic(fmt.Errorf("both blue and green are running, but active color cannot be determined from gateway: %w", err))
 		}
@@ -647,7 +712,7 @@ func confirmGatewayRoute(cfg deployConfig, targetColor string) error {
 	confirmed := 0
 	deadline := time.Now().Add(cfg.CutoverTimeout)
 	for time.Now().Before(deadline) {
-		health, err := probeGatewayRoute(cfg.GatewayHostPort)
+		health, err := probeGatewayRoute(cfg.GatewayPublishedPort)
 		if err == nil && health.Color == targetColor && health.Version == cfg.Version {
 			confirmed++
 			fmt.Printf("[release] gateway -> %s version=%s (%d/%d)\n", targetColor, health.Version, confirmed, cfg.CutoverConfirmations)
@@ -1029,8 +1094,8 @@ func loadDeployConfig(env string, options map[string]string) deployConfig {
 		AppPort:                 resolveConfig(envVars, "APP_PORT", defaultAppPort),
 		Registry:                resolveConfig(envVars, "IMAGE_REGISTRY", defaultRegistry(env)),
 		ImageSource:             imageSource,
-		GatewayHostPort:         resolveConfig(envVars, "HOST_GATEWAY_PORT", defaultGatewayHostPort),
-		GatewayInternalPort:     resolveConfig(envVars, "GATEWAY_INTERNAL_PORT", defaultGatewayInternalPort),
+		GatewayPublishedPort:    resolveConfig(envVars, "GATEWAY_PUBLISHED_PORT", defaultGatewayPublishedPort),
+		GatewayContainerPort:    resolveConfig(envVars, "GATEWAY_CONTAINER_PORT", defaultGatewayContainerPort),
 		DashboardPort:           resolveConfig(envVars, "TRAEFIK_DASHBOARD_PORT", defaultDashboardPort),
 		DashboardEnabled:        boolConfig(envVars, "TRAEFIK_DASHBOARD_ENABLED", env == "local"),
 		HealthTimeout:           secondsConfig(envVars, "DEPLOY_HEALTH_TIMEOUT_SECONDS", defaultHealthTimeoutSeconds),
@@ -1465,12 +1530,12 @@ func oppositeColor(color string) string {
 }
 
 // 通过 docker port 查询网关容器实际映射的宿主机端口。
-func getGatewayHostPort(cfg deployConfig) string {
-	return getContainerHostPort(gatewayContainerName(cfg.AppName), cfg.GatewayInternalPort)
+func getGatewayPublishedPort(cfg deployConfig) string {
+	return getContainerHostPort(gatewayContainerName(cfg.AppName), cfg.GatewayContainerPort)
 }
 
-func getContainerHostPort(containerName, internalPort string) string {
-	output, err := getOutput("docker", "port", containerName, fmt.Sprintf("%s/tcp", internalPort))
+func getContainerHostPort(containerName, containerPort string) string {
+	output, err := getOutput("docker", "port", containerName, fmt.Sprintf("%s/tcp", containerPort))
 	if err != nil || output == "" {
 		return ""
 	}

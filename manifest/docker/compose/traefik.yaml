@@ -16,7 +16,7 @@ services:
             - --api=false
             - --api.dashboard=false
             # 业务流量入口
-            - --entrypoints.web.address=:${GATEWAY_INTERNAL_PORT:-7001}
+            - --entrypoints.web.address=:${GATEWAY_CONTAINER_PORT:-7001}
             # 启用 Docker 服务发现
             - --providers.docker=true
             - --providers.docker.endpoint=unix:///var/run/docker.sock
@@ -39,7 +39,7 @@ services:
             - --ping=true
         ports:
             # 业务流量端口映射
-            - '${HOST_GATEWAY_PORT:-7001}:${GATEWAY_INTERNAL_PORT:-7001}'
+            - '${GATEWAY_PUBLISHED_PORT:-7001}:${GATEWAY_CONTAINER_PORT:-7001}'
         volumes:
             # Docker socket（只读，用于服务发现）
             - /var/run/docker.sock:/var/run/docker.sock:ro
