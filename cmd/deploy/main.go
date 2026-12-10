@@ -1,4 +1,4 @@
-// 蓝绿部署工具
+﻿// 蓝绿部署工具
 //
 // 部署流程：
 //  1. 确保 Traefik 网关运行
@@ -1090,7 +1090,6 @@ func loadDeployConfig(env string, options map[string]string) deployConfig {
 	}
 
 	envVars := loadEnv(envFile)
-	imageSource := imageSourceConfig(envVars)
 
 	return deployConfig{
 		Env:                     env,
@@ -1099,7 +1098,7 @@ func loadDeployConfig(env string, options map[string]string) deployConfig {
 		Version:                 getVersion(options, env),
 		AppPort:                 resolveConfig(envVars, "APP_PORT", defaultAppPort),
 		Registry:                resolveConfig(envVars, "IMAGE_REGISTRY", defaultRegistry(env)),
-		ImageSource:             imageSource,
+		ImageSource:             imageSourceConfig(envVars),
 		GatewayPublishedPort:    resolveConfig(envVars, "GATEWAY_PUBLISHED_PORT", defaultGatewayPublishedPort),
 		GatewayContainerPort:    resolveConfig(envVars, "GATEWAY_CONTAINER_PORT", defaultGatewayContainerPort),
 		DashboardPort:           resolveConfig(envVars, "TRAEFIK_DASHBOARD_PORT", defaultDashboardPort),
