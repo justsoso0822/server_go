@@ -35,6 +35,6 @@ RUN apk add --no-cache ca-certificates tzdata wget
 COPY --from=build /app/main .
 
 EXPOSE ${APP_PORT}
-HEALTHCHECK --interval=15s --timeout=5s --start-period=10s --retries=5 \
+HEALTHCHECK --interval=5s --timeout=5s --start-period=10s --retries=5 \
     CMD wget -q -O /dev/null http://127.0.0.1:${APP_PORT}/health/ready || exit 1
 ENTRYPOINT ["./main"]
