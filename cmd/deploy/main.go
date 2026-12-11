@@ -1,4 +1,4 @@
-﻿// 蓝绿部署工具
+// 蓝绿部署工具
 //
 // 部署流程：
 //  1. 确保 Traefik 网关运行
@@ -22,6 +22,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strconv"
@@ -264,8 +265,7 @@ Options:
   -f           网关端口冲突时强制替换网关
 
 Common config from .env.<env>:
-  IMAGE_REGISTRY                   镜像仓库，未配置时按环境使用默认仓库
-  IMAGE_NAME                       镜像名称，默认 server-go
+  IMAGE_REGISTRY                   镜像仓库，格式 <host>[:port]/<namespace>，未配置时按环境使用默认仓库
   IMAGE_SOURCE                     local 或 remote
   GATEWAY_PUBLISHED_PORT           网关发布到宿主机的端口
   GATEWAY_CONTAINER_PORT           Traefik 容器内入口端口
@@ -1097,7 +1097,7 @@ func loadDeployConfig(env string, options map[string]string) deployConfig {
 		AppName:                 resolveConfig(envVars, "APP_NAME", defaultAppName),
 		Version:                 getVersion(options, env),
 		AppPort:                 resolveConfig(envVars, "APP_PORT", defaultAppPort),
-		Registry:                resolveConfig(envVars, "IMAGE_REGISTRY", defaultRegistry(env)),
+		Registry:                registryConfig(envVars, env),
 		ImageSource:             imageSourceConfig(envVars),
 		GatewayPublishedPort:    resolveConfig(envVars, "GATEWAY_PUBLISHED_PORT", defaultGatewayPublishedPort),
 		GatewayContainerPort:    resolveConfig(envVars, "GATEWAY_CONTAINER_PORT", defaultGatewayContainerPort),
@@ -1122,6 +1122,49 @@ func defaultRegistry(env string) string {
 	registry, ok := registryByEnv[env]
 	if !ok {
 		panic(fmt.Errorf("unknown environment: %s", env))
+	}
+	return registry
+}
+
+// registryPattern 校验归一化之后的镜像仓库地址，规则与 Docker 镜像引用保持一致：
+// host 允许大小写字母、数字、点和中划线，可带端口；路径（命名空间）必须是小写
+// 字母数字，分隔符只允许 . _ - 且不能连续或出现在首尾。
+var registryPattern = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9._-]*[a-zA-Z0-9])?(?::[0-9]+)?(?:/[a-z0-9]+(?:[._-][a-z0-9]+)*)*$`)
+
+// normalizeRegistry 归一化并校验 IMAGE_REGISTRY：
+//   - 去掉首尾空白、http(s):// 前缀以及结尾多余的 /；
+//   - 校验剩余部分是否为合法的镜像仓库地址。
+//
+// 归一化是宽松的（能顺手修好协议头和尾斜杠），校验是严格的。
+// build / push / release / tags 全部复用同一份结果，避免出现
+// “tags 能用、build 报 invalid reference format” 的行为分裂。
+func normalizeRegistry(raw string) (string, error) {
+	normalized := strings.TrimSpace(raw)
+	normalized = strings.TrimPrefix(normalized, "https://")
+	normalized = strings.TrimPrefix(normalized, "http://")
+	normalized = strings.TrimRight(normalized, "/")
+
+	if normalized == "" {
+		return "", fmt.Errorf("不能为空")
+	}
+	if !registryPattern.MatchString(normalized) {
+		return "", fmt.Errorf("格式非法，不要包含空格、协议头、空路径段或大写命名空间")
+	}
+	return normalized, nil
+}
+
+// registryConfig 解析并校验 IMAGE_REGISTRY。配置非法时在加载配置阶段就失败，
+// 而不是等到 docker build / push 才抛出 "invalid reference format"。
+//
+// 默认值仍按环境名解析，且刻意保持“立即求值”：环境名不在 registryByEnv 中时
+// 无论是否配置了 IMAGE_REGISTRY 都直接 panic unknown environment，避免未登记的
+// 环境绕过仓库映射把镜像推到意料之外的地方。
+func registryConfig(fileVars map[string]string, env string) string {
+	raw := resolveConfig(fileVars, "IMAGE_REGISTRY", defaultRegistry(env))
+	registry, err := normalizeRegistry(raw)
+	if err != nil {
+		panic(fmt.Errorf("invalid IMAGE_REGISTRY=%q in .env.%s: %v; 期望 <host>[:port]/<namespace>，例如 %s",
+			raw, env, err, registryByEnv[env]))
 	}
 	return registry
 }
@@ -1348,6 +1391,8 @@ func fileExists(path string) bool {
 }
 
 // 拼接完整镜像名：registry/image:tag。
+// registry 必须是 normalizeRegistry 归一化之后的地址，否则可能拼出
+// 带协议头或空路径段的非法引用。
 func formatImageName(appName, registry, tag string) string {
 	return fmt.Sprintf("%s/%s:%s", registry, appName, tag)
 }

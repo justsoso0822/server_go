@@ -49,7 +49,7 @@ func listTags() {
 
 	envVars := loadEnv(envFile)
 	appName := resolveConfig(envVars, "APP_NAME", defaultAppName)
-	registry := resolveConfig(envVars, "IMAGE_REGISTRY", defaultRegistry(env))
+	registry := registryConfig(envVars, env)
 	host, repository := splitImageRepository(registry, appName)
 
 	fmt.Printf("=== Image Tags ===\n")
@@ -76,10 +76,14 @@ func listTags() {
 // 把 registry 和镜像名拆成 Registry API 需要的 host 与 repository。
 // 例如 ccr.ccs.tencentyun.com/justsoso-test + server-go
 // -> host=ccr.ccs.tencentyun.com, repository=justsoso-test/server-go。
+//
+// registry 正常情况下已由 registryConfig 归一化，这里再兜底一次，
+// 确保与 build / push 使用完全相同的地址语义。
 func splitImageRepository(registry, appName string) (string, string) {
-	ref := strings.TrimPrefix(registry, "https://")
-	ref = strings.TrimPrefix(ref, "http://")
-	ref = strings.TrimSuffix(ref, "/") + "/" + appName
+	if normalized, err := normalizeRegistry(registry); err == nil {
+		registry = normalized
+	}
+	ref := registry + "/" + appName
 	if idx := strings.Index(ref, "/"); idx >= 0 {
 		return ref[:idx], ref[idx+1:]
 	}
