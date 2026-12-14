@@ -1399,7 +1399,7 @@ func formatImageName(appName, registry, tag string) string {
 
 // 返回指定颜色的 compose 文件路径（如 manifest/docker/compose/blue.yaml）。
 func composeFile(cfg deployConfig, color string) string {
-	return fmt.Sprintf("%s/%s.yaml", strings.TrimRight(cfg.ComposeDir, "/\\"), color)
+	return filepath.Join(cfg.ComposeDir, color+".yaml")
 }
 
 // 返回 Traefik compose 基础参数；Dashboard 仅在显式开启时挂载端口和路由。
