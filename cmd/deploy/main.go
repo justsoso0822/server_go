@@ -151,27 +151,49 @@ var (
 )
 
 type deployConfig struct {
-	Env                     string
-	EnvFile                 string
-	AppName                 string
-	Version                 string
-	AppPort                 string
-	Registry                string
-	ImageSource             string
-	GatewayPublishedPort    string
-	GatewayContainerPort    string
-	DashboardPort           string
-	DashboardEnabled        bool
-	HealthTimeout           time.Duration
-	CutoverTimeout          time.Duration
-	CutoverConfirmations    int
-	DrainTimeout            time.Duration
-	KeepImages              int
-	TraefikComposeFile      string
-	TraefikDashboardFile    string
-	Dockerfile              string
-	ComposeDir              string
-	LocalDBComposeFile      string
+	// 部署环境名：local / test / production
+	Env string
+	// 环境配置文件路径（.env.<env>）
+	EnvFile string
+	// 应用名称，用于镜像名和容器名（{appName}-blue/green/gateway）
+	AppName string
+	// 本次部署的版本号，作为镜像 tag；local 环境未指定时使用默认版本
+	Version string
+	// 应用服务端口
+	AppPort string
+	// 镜像仓库地址 <host>[:port]/<namespace>，已归一化（无协议头和尾斜杠）
+	Registry string
+	// 镜像来源：local（本地构建）或 remote（拉取仓库镜像）
+	ImageSource string
+	// Traefik 网关发布到宿主机的端口，同时是健康探测和路由确认的入口
+	GatewayPublishedPort string
+	// Traefik 容器内 entrypoint 监听的端口
+	GatewayContainerPort string
+	// Traefik Dashboard 在宿主机上的端口
+	DashboardPort string
+	// 是否启用 Traefik Dashboard，开启后才挂载端口和路由
+	DashboardEnabled bool
+	// 等待新容器（或网关）通过健康检查的最长时间
+	HealthTimeout time.Duration
+	// 确认网关已切到新颜色的最长时间
+	CutoverTimeout time.Duration
+	// 网关连续命中新颜色和新版本的最少探测次数，任一次失败则重新计数
+	CutoverConfirmations int
+	// 旧容器拒绝新请求后，等待在途请求排空的最长时间
+	DrainTimeout time.Duration
+	// 部署成功后镜像清理时保留的最新版本数量
+	KeepImages int
+	// Traefik 网关的 compose 文件路径
+	TraefikComposeFile string
+	// Traefik Dashboard 的 compose overlay 文件路径，仅开启 Dashboard 时叠加
+	TraefikDashboardFile string
+	// 构建应用镜像使用的 Dockerfile 路径
+	Dockerfile string
+	// blue / green 应用 compose 文件所在目录
+	ComposeDir string
+	// 本地 MySQL / Redis 的 compose 文件路径
+	LocalDBComposeFile string
+	// 网关端口配置与现有网关不一致时，是否强制替换网关（命令行 -f）
 	ForceGatewayReplacement bool
 }
 
