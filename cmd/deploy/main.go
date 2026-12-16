@@ -1,4 +1,4 @@
-// 蓝绿部署工具
+﻿// 蓝绿部署工具
 //
 // 部署流程：
 //  1. 确保 Traefik 网关运行
@@ -1478,22 +1478,6 @@ func getOutputWithTimeout(timeout time.Duration, name string, args ...string) (s
 			return "", fmt.Errorf("%s %s: timed out after %s", name, strings.Join(args, " "), timeout)
 		}
 		return "", fmt.Errorf("%s %s: %w", name, strings.Join(args, " "), err)
-	}
-	return strings.TrimSpace(string(output)), nil
-}
-
-// 执行外部命令并捕获 stdout/stderr 输出，调用方可根据原始输出判断错误类型。
-func getOutputWithError(name string, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), defaultGetOutputTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Dir = projectRoot()
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		if ctx.Err() == context.DeadlineExceeded {
-			return "", fmt.Errorf("%s %s: timed out after %s", name, strings.Join(args, " "), defaultGetOutputTimeout)
-		}
-		return strings.TrimSpace(string(output)), fmt.Errorf("%s %s: %w", name, strings.Join(args, " "), err)
 	}
 	return strings.TrimSpace(string(output)), nil
 }
