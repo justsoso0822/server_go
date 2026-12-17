@@ -35,17 +35,22 @@ func (cfg deployment) gatewayCompose(op ...string) dockerCall {
 
 // 网关哈希只取决于网关配置，status 无需构造应用镜像或发布版本。
 func (cfg deployConfig) commonComposeValues() map[string]string {
-	return map[string]string{
+	values := map[string]string{
 		"APP_NAME":                  cfg.App.Name,
 		"APP_ENV":                   cfg.Env,
 		"APP_CONFIG_FILE":           cfg.App.ConfigFile,
 		"GATEWAY_CONTAINER_PORT":    cfg.Gateway.ContainerPort,
 		"GATEWAY_PUBLISHED_PORT":    cfg.Gateway.PublishedPort,
 		"TRAEFIK_DASHBOARD_ENABLED": strconv.FormatBool(cfg.Gateway.DashboardEnabled),
-		"TRAEFIK_DASHBOARD_PORT":    cfg.Gateway.DashboardPort,
 		"COMPOSE_PROJECT_NAME":      cfg.App.Name,
 		"COMPOSE_IGNORE_ORPHANS":    "true",
 	}
+	// 端口只被 Dashboard 覆盖文件引用。关闭时不注入，否则空值会经进程环境覆盖 --env-file。
+	// traefik.yaml 不引用该变量，因此不影响网关配置哈希。
+	if cfg.Gateway.DashboardEnabled {
+		values["TRAEFIK_DASHBOARD_PORT"] = cfg.Gateway.DashboardPort
+	}
+	return values
 }
 
 func (cfg deployment) appValues(target slot) map[string]string {

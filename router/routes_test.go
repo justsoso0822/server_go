@@ -40,7 +40,7 @@ func TestHealthDetailPublicAccess(t *testing.T) {
 			}
 		})
 	}
-	for _, action := range []string{"traffic-shift", "reject-new-requests", "resume-traffic"} {
+	for _, action := range []string{"reject-new-requests", "resume-traffic"} {
 		req := httptest.NewRequest(http.MethodPost, "/internal/control/"+action, nil)
 		req.RemoteAddr = "172.18.0.2:12345"
 		w := httptest.NewRecorder()

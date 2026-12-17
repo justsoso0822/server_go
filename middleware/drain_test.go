@@ -87,7 +87,7 @@ func TestConcurrentDrainAndResume(t *testing.T) {
 	if got := state.GetActiveRequests(); got != n {
 		t.Fatalf("在途计数 %d", got)
 	}
-	state.StartTrafficShift()
+	// 尚未拒绝新请求时，新请求仍应正常进入业务逻辑。
 	if err := invoke("", 200); err != nil {
 		t.Fatal(err)
 	}

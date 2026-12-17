@@ -99,11 +99,6 @@ func HealthLb(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"status": "ok"})
 }
 
-func TrafficShift(c *gin.Context) {
-	state.StartTrafficShift()
-	c.JSON(http.StatusOK, gin.H{"ok": true, "state": "traffic-shift"})
-}
-
 func RejectNew(c *gin.Context) {
 	state.StartRejectNew()
 	c.JSON(http.StatusOK, gin.H{"ok": true, "state": "reject-new-requests"})

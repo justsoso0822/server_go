@@ -40,7 +40,6 @@ func TestDeploymentTrafficControl(t *testing.T) {
 		draining, rejecting bool
 		health, lb          int
 	}{
-		{TrafficShift, true, false, 200, 503},
 		{RejectNew, true, true, 503, 503},
 		{ResumeTraffic, false, false, 200, 200},
 	} {

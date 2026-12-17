@@ -153,6 +153,19 @@ func TestComposeOverrides(t *testing.T) {
 	}
 }
 
+// Dashboard 关闭时不能注入空端口，否则会经进程环境覆盖 --env-file 中的值。
+func TestDashboardPortInjectedOnlyWhenEnabled(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		var cfg deployConfig
+		cfg.Gateway.DashboardEnabled = enabled
+		cfg.Gateway.DashboardPort = "18080"
+		port, ok := cfg.commonComposeValues()["TRAEFIK_DASHBOARD_PORT"]
+		if ok != enabled || (enabled && port != "18080") {
+			t.Errorf("Dashboard 启用=%t 时端口注入为 %q（存在=%t）", enabled, port, ok)
+		}
+	}
+}
+
 // 仅渲染 Compose 配置，无需 Docker 守护进程，不接触现有容器。
 func TestComposeRender(t *testing.T) {
 	if _, err := exec.LookPath("docker"); err != nil {
