@@ -6,6 +6,9 @@ import (
 	"time"
 )
 
+// 离线判定只需确认网关是否有响应，不做完整的切流确认，因此单独限制探测时长。
+const offlineRouteProbeTimeout = 5 * time.Second
+
 func selectKeep(slots []slot, color string) (slot, slot, error) {
 	if len(slots) != 2 || !validColor(color) {
 		return slot{}, slot{}, fmt.Errorf("清理要求蓝绿两个实例均存在，并指定 keep=blue 或 keep=green")
@@ -33,10 +36,11 @@ func (cfg deployment) cleanupSlots(ctx context.Context, color string, offline bo
 	if keep.Abnormal != "" {
 		return fmt.Errorf("不能保留异常实例 %s (%s)", keep.Color, keep.Abnormal)
 	}
+	// 参数解析已保证 discard 不等于 keep，因此非空时必指向 other。
 	if discard != "" && discard != other.Color {
 		return fmt.Errorf("discard 颜色与清理目标不一致")
 	}
-	if other.Abnormal != "" && discard != other.Color {
+	if other.Abnormal != "" && discard == "" {
 		return cfg.abnormalSlotError(other)
 	}
 	// 先确认指定的实例实际有能力独立接流，不能只相信网关或容器名称。
@@ -44,7 +48,7 @@ func (cfg deployment) cleanupSlots(ctx context.Context, color string, offline bo
 		return fmt.Errorf("指定保留的 %s 实例不可用，未执行清理: %w", color, err)
 	}
 	// 网关有响应时必须与用户指定的保留颜色一致。连续探测避免因瞬时错误误删。
-	route, err := cfg.currentRoute(ctx, min(cfg.Release.CutoverTimeout, 5*time.Second))
+	route, err := cfg.currentRoute(ctx, min(cfg.Release.CutoverTimeout, offlineRouteProbeTimeout))
 	if err == nil {
 		if route.Color != color || route.Version != keep.Version {
 			return fmt.Errorf("当前接流实例为 %s %s，与保留目标不符，已拒绝清理", route.Color, route.Version)
@@ -61,7 +65,7 @@ func (cfg deployment) cleanupSlots(ctx context.Context, color string, offline bo
 		}
 		if keep.Priority <= other.Priority {
 			warning := fmt.Sprintf("警告：网关不可达，无法确认保留 %s 的优先级 %d 高于 %s 的 %d，可能删除实际接流实例", color, keep.Priority, other.Color, other.Priority)
-			if discard != other.Color {
+			if discard == "" {
 				return fmt.Errorf("%s。核实后需额外指定 discard=%s", warning, other.Color)
 			}
 			fmt.Println(warning)
@@ -102,18 +106,18 @@ func (cfg deployment) checkKeeper(ctx context.Context, s slot) error {
 	}
 	if s.Priority > 0 {
 		if _, err := cfg.exec(ctx, s, "test", "-f", gateFile); err != nil {
-			return err
+			return fmt.Errorf("放行标记缺失: %w", err)
 		}
 	}
 	if _, err := cfg.request(ctx, s, "/health/ready", false); err != nil {
-		return err
+		return fmt.Errorf("就绪检查失败: %w", err)
 	}
 	if _, err := cfg.request(ctx, s, "/health/lb", false); err != nil {
-		return err
+		return fmt.Errorf("接流检查失败: %w", err)
 	}
 	d, err := cfg.detail(ctx, s)
 	if err != nil {
-		return err
+		return fmt.Errorf("排水状态查询失败: %w", err)
 	}
 	if d.Rejecting || d.Draining {
 		return fmt.Errorf("%s 已摘流", s.Color)

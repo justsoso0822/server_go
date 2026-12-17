@@ -49,7 +49,7 @@ func (cfg deployment) pushImage(ctx context.Context, source string) error {
 	if id == "" {
 		return fmt.Errorf("未找到版本 %s 的本地镜像，请先执行 deploy local version=%s 或 build %s version=%s；push 不会构建或拉取镜像", cfg.Options.Version, cfg.Options.Version, cfg.Env, cfg.Options.Version)
 	}
-	return cfg.pushImageID(ctx, source, id)
+	return cfg.pushImageID(ctx, source, id, cfg.Options.Version)
 }
 
 // 默认推送只认成功构建记录，不回退到目标仓库的旧标签或 latest。
@@ -65,14 +65,13 @@ func (cfg deployment) pushLatestBuild(ctx context.Context, local deployConfig) e
 	if strings.TrimSpace(id) != record.ImageID {
 		return fmt.Errorf("最近构建的镜像 ID 校验失败，期望 %s，收到 %q", record.ImageID, id)
 	}
-	cfg.Options.Version = record.Version
 	fmt.Printf("默认选择最近一次 local 成功构建 %s，构建完成于 %s，请确认该版本已验证\n", record.Version, record.BuiltAt)
-	return cfg.pushImageID(ctx, record.Source, record.ImageID)
+	return cfg.pushImageID(ctx, record.Source, record.ImageID, record.Version)
 }
 
-// 仅从已选定的镜像 ID 生成时间标签。
-func (cfg deployment) pushImageID(ctx context.Context, source, id string) error {
-	image := cfg.image()
+// 仅从已选定的镜像 ID 生成时间标签。版本显式传入，不依赖调用方的 Options 状态。
+func (cfg deployment) pushImageID(ctx context.Context, source, id, version string) error {
+	image := cfg.imageRef(version)
 	fmt.Printf("推送源镜像 %s，固定镜像 ID %s，目标 %s\n", source, id, image)
 	// 按 ID 打标签，目标已有旧标签时也以本次选中的源镜像为准。
 	if err := cfg.command(ctx, "tag", id, image); err != nil {

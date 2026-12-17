@@ -31,6 +31,8 @@ func (cfg deployment) exec(ctx context.Context, s slot, args ...string) (string,
 	return cfg.output(ctx, append([]string{"exec", s.ID}, args...)...)
 }
 
+// 通过容器内 wget 探测本机回环，因此镜像必须提供 wget（当前 alpine 基础镜像满足）。
+// 换成 distroless 等无 shell 镜像时此路径会失效，需同步改造探测方式。
 func (cfg deployment) request(ctx context.Context, s slot, path string, post bool) (string, error) {
 	args := []string{"wget", "-q", "-O-", "--timeout=3"}
 	if post {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -47,6 +48,7 @@ func dockerConfigPath() string {
 }
 
 // 读取 docker login 保存的凭证，支持 config.json 内嵌 auth 和 credential helper 两种形式。
+// 凭证不可用时降级为匿名查询，但损坏与缺失必须给出提示，避免把配置问题误报成认证失败。
 func dockerLoginCredentials(ctx context.Context, host string) (registryCredentials, error) {
 	configPath := dockerConfigPath()
 	if configPath == "" {
@@ -54,6 +56,9 @@ func dockerLoginCredentials(ctx context.Context, host string) (registryCredentia
 	}
 	raw, err := os.ReadFile(configPath)
 	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			warnCredentialFallback("读取 Docker 凭证文件 %s 失败", configPath, err)
+		}
 		return registryCredentials{}, nil
 	}
 
@@ -67,6 +72,7 @@ func dockerLoginCredentials(ctx context.Context, host string) (registryCredentia
 		CredHelpers map[string]string `json:"credHelpers"`
 	}
 	if err := json.Unmarshal(raw, &config); err != nil {
+		warnCredentialFallback("Docker 凭证文件 %s 不是合法 JSON", configPath, err)
 		return registryCredentials{}, nil
 	}
 
@@ -121,6 +127,11 @@ func decodeDockerAuth(encoded string) (string, string, bool) {
 	return parts[0], parts[1], true
 }
 
+// 凭证降级只影响查询能力，不阻断命令，因此提示写 stderr 而非返回错误。
+func warnCredentialFallback(format, path string, err error) {
+	fmt.Fprintf(os.Stderr, "警告："+format+"，按无凭证继续查询: %v\n", path, err)
+}
+
 // 调用 docker-credential-<helper> get 读取凭证助手保存的用户名密码。
 // identity token（用户名为 <token>）无法用于 Basic Auth，按无凭证处理。
 func dockerCredentialHelper(ctx context.Context, helper, host string) (registryCredentials, error) {
@@ -135,6 +146,7 @@ func dockerCredentialHelper(ctx context.Context, helper, host string) (registryC
 		return registryCredentials{}, fmt.Errorf("读取 Docker 仓库凭证失败: %w", ctx.Err())
 	}
 	if err != nil {
+		warnCredentialFallback("凭证助手 docker-credential-%s 执行失败", helper, err)
 		return registryCredentials{}, nil
 	}
 	var payload struct {
@@ -142,6 +154,7 @@ func dockerCredentialHelper(ctx context.Context, helper, host string) (registryC
 		Secret   string `json:"Secret"`
 	}
 	if err := json.Unmarshal(output, &payload); err != nil {
+		warnCredentialFallback("凭证助手 docker-credential-%s 输出不是合法 JSON", helper, err)
 		return registryCredentials{}, nil
 	}
 	if payload.Username == "" || payload.Username == "<token>" {

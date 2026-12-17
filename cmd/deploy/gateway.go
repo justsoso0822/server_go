@@ -17,8 +17,11 @@ type gatewayState struct {
 func (cfg deployment) gatewayState(ctx context.Context) (gatewayState, error) {
 	name := gatewayContainerName(cfg.App.Name)
 	names, err := cfg.containerNames(ctx)
-	if err != nil || !hasLine(names, name) {
+	if err != nil {
 		return gatewayState{}, err
+	}
+	if !hasLine(names, name) {
+		return gatewayState{}, nil
 	}
 	g, _, err := cfg.inspectGateway(ctx)
 	return g, err
@@ -115,7 +118,7 @@ func (cfg deployment) applyGateway(ctx context.Context, plan gatewayPlan) error 
 		return fmt.Errorf("镜像准备期间网关配置或运行状态发生变化，请重新执行发布")
 	}
 	if len(plan.op) > 0 {
-		if err := cfg.docker().write(ctx, cfg.gatewayCompose(plan.op...)); err != nil {
+		if err := cfg.write(ctx, cfg.gatewayCompose(plan.op...)); err != nil {
 			return err
 		}
 	} else {

@@ -8,6 +8,13 @@ import (
 
 const gatewayPollInterval = 500 * time.Millisecond
 
+// cutoverCompletedError 标记"新版本已接流，仅旧实例清理未完成"。
+// 服务已经恢复，调用方据此把发布结果与真正的切流失败区分开。
+type cutoverCompletedError struct{ err error }
+
+func (e *cutoverCompletedError) Error() string { return e.err.Error() }
+func (e *cutoverCompletedError) Unwrap() error { return e.err }
+
 // 切换前旧路由始终可用。切换确认后只做排水，不能因清理失败误删新版本。
 type trafficControl interface {
 	gate(context.Context, slot, bool) error
@@ -40,7 +47,7 @@ func switchTraffic(ctx context.Context, ops trafficControl, old, target slot) er
 	fmt.Println("[5/5] 确认切换，清理旧实例")
 	if old.Color != "" {
 		if err := ops.retire(cleanup, old); err != nil {
-			return fmt.Errorf("%s 已接流，旧实例 %s 未完成清理: %w", target.Color, old.Color, err)
+			return &cutoverCompletedError{err: fmt.Errorf("%s 已接流，旧实例 %s 未完成清理: %w", target.Color, old.Color, err)}
 		}
 	}
 	return nil

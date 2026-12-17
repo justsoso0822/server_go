@@ -7,6 +7,15 @@ import (
 )
 
 // deployConfig 保存从同一环境文件解析的配置，各命令只填充所需字段。
+// 加载链（后者包含前者的全部字段）：
+//
+//	loadBaseConfig      应用名
+//	loadImageConfig     + 镜像仓库（tags、push）
+//	loadBuildConfig     + 应用端口、构建参数（build）
+//	loadInstanceConfig  base + 环境校验、网关发布端口
+//	loadGatewayConfig   instance + 网关容器端口、Compose、Dashboard（status、deploy）
+//	loadCleanupConfig   instance + 切流与排水参数（cleanup）
+//	loadDeployConfig    gateway + 应用端口、Compose 目录、镜像来源、完整发布参数（deploy、rollback）
 type deployConfig struct {
 	Env     string
 	EnvFile string

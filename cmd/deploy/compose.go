@@ -84,37 +84,54 @@ func composeEnv(base []string, vars, values map[string]string) []string {
 
 const gateFile = "/tmp/release-enabled"
 
+// composeService 是 docker compose config --format json 中单个服务的渲染结果。
+type composeService struct {
+	Image               string
+	Environment, Labels map[string]string
+	Healthcheck         struct{ Test []string }
+	ContainerName       string `json:"container_name"`
+	Volumes             []struct {
+		Type, Source, Target string
+		ReadOnly             bool `json:"read_only"`
+		Bind                 struct {
+			CreateHostPath bool `json:"create_host_path"`
+		}
+	}
+}
+
 func (cfg deployment) validateCompose(ctx context.Context, target slot) error {
-	color := target.Color
 	raw, err := cfg.read(ctx, cfg.appCompose(target, "config", "--format", "json"))
 	if err != nil {
 		return err
 	}
 	var model struct {
-		Services map[string]struct {
-			Image               string
-			Environment, Labels map[string]string
-			Healthcheck         struct{ Test []string }
-			ContainerName       string `json:"container_name"`
-			Volumes             []struct {
-				Type, Source, Target string
-				ReadOnly             bool `json:"read_only"`
-				Bind                 struct {
-					CreateHostPath bool `json:"create_host_path"`
-				}
-			}
-		}
+		Services map[string]composeService
 	}
 	if err := json.Unmarshal([]byte(raw), &model); err != nil {
 		return err
 	}
-	svc := model.Services[color]
+	svc := model.Services[target.Color]
+	if err := cfg.validateComposeIdentity(target, svc); err != nil {
+		return err
+	}
+	return cfg.validateComposeRuntime(target, svc)
+}
+
+// 身份校验：镜像、容器名、路由优先级和接流检查必须与本次发布一致。
+func (cfg deployment) validateComposeIdentity(target slot, svc composeService) error {
+	color := target.Color
 	name := appContainerName(cfg.App.Name, color)
 	if svc.Image != cfg.image() || svc.ContainerName != name ||
 		svc.Labels["traefik.http.routers."+name+".priority"] != strconv.Itoa(target.Priority) ||
 		!strings.Contains(strings.Join(svc.Healthcheck.Test, " "), gateFile) {
 		return fmt.Errorf("%s 的镜像、容器名、路由优先级或接流检查不符合发布配置", color)
 	}
+	return nil
+}
+
+// 运行时校验：只读挂载当前环境的单个配置文件，且注入的环境变量与发布参数一致。
+func (cfg deployment) validateComposeRuntime(target slot, svc composeService) error {
+	color := target.Color
 	file := cfg.App.ConfigFile
 	if len(svc.Volumes) != 1 || svc.Volumes[0].Type != "bind" || !svc.Volumes[0].ReadOnly ||
 		svc.Volumes[0].Bind.CreateHostPath || filepath.Base(svc.Volumes[0].Source) != file ||

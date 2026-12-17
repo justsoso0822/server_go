@@ -16,6 +16,7 @@ func validVersion(version string) bool {
 		return false
 	}
 	parsed, err := time.ParseInLocation(buildVersionTimeLayout, version, buildLocation)
+	// time.Parse 接受年份 0，必须显式拒绝。
 	return err == nil && parsed.Year() > 0 && parsed.Format(buildVersionTimeLayout) == version
 }
 

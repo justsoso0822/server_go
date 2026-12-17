@@ -46,7 +46,7 @@ func (cfg deployment) cleanupOldImages(ctx context.Context) {
 	}
 	fmt.Printf("\n[cleanup] 清理旧镜像，保留最近 %d 个版本\n", cfg.Release.KeepImages)
 
-	reference := fmt.Sprintf("%s/%s", cfg.Image.Registry, cfg.App.Name)
+	reference := imageRepository(cfg.App.Name, cfg.Image.Registry)
 	output, err := cfg.output(ctx, "images",
 		"--filter", fmt.Sprintf("reference=%s:*", reference),
 		"--format", "{{.Repository}}:{{.Tag}}|{{.CreatedAt}}",

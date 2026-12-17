@@ -15,5 +15,7 @@ services:
             - traefik.docker.network=${APP_NAME:-server-go}-network
             - traefik.http.routers.${APP_NAME:-server-go}-dashboard.entrypoints=traefik
             - "traefik.http.routers.${APP_NAME:-server-go}-dashboard.rule=PathPrefix(`/api`) || PathPrefix(`/dashboard`)"
-            - traefik.http.routers.${APP_NAME:-server-go}-dashboard.priority=1000
+            # 必须高于部署工具的 priorityLimit（slots.go），否则应用路由的 PathPrefix(`/`)
+            # 会在优先级增长后先于 Dashboard 匹配，吞掉 /api 与 /dashboard。
+            - traefik.http.routers.${APP_NAME:-server-go}-dashboard.priority=2147483000
             - traefik.http.routers.${APP_NAME:-server-go}-dashboard.service=api@internal

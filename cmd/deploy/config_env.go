@@ -29,7 +29,7 @@ func loadEnv(envFile string) (map[string]string, error) {
 	defer file.Close()
 
 	scanner := bufio.NewScanner(file)
-	for first := true; scanner.Scan(); first = false {
+	for lineNo, first := 1, true; scanner.Scan(); lineNo, first = lineNo+1, false {
 		line := scanner.Text()
 		if first {
 			line = strings.TrimPrefix(line, "\uFEFF")
@@ -39,10 +39,11 @@ func loadEnv(envFile string) (map[string]string, error) {
 			continue
 		}
 		line = strings.TrimPrefix(line, "export ")
-		parts := strings.SplitN(line, "=", 2)
-		if len(parts) == 2 {
-			env[strings.TrimSpace(parts[0])] = cleanEnvValue(parts[1])
+		key, value, ok := strings.Cut(line, "=")
+		if !ok {
+			return nil, fmt.Errorf("\u73AF\u5883\u6587\u4EF6 %s \u7B2C %d \u884C\u7F3A\u5C11 =\uFF0C\u5DF2\u505C\u6B62\u89E3\u6790: %s", envFile, lineNo, line)
 		}
+		env[strings.TrimSpace(key)] = cleanEnvValue(value)
 	}
 	if err := scanner.Err(); err != nil {
 		return nil, fmt.Errorf("读取环境文件 %s 失败: %w", envFile, err)

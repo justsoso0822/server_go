@@ -71,12 +71,12 @@ type environment struct {
 	drainSeconds   int
 }
 
-var localEnvironment = environment{"local", "ccr.ccs.tencentyun.com/justsoso-local", 15}
+var localEnvironment = environment{name: "local", registry: "ccr.ccs.tencentyun.com/justsoso-local", drainSeconds: 15}
 
 var environments = []environment{
 	localEnvironment,
-	{"test", "ccr.ccs.tencentyun.com/justsoso-test", 15},
-	{"production", "ccr.ccs.tencentyun.com/justsoso-production", 30},
+	{name: "test", registry: "ccr.ccs.tencentyun.com/justsoso-test", drainSeconds: 15},
+	{name: "production", registry: "ccr.ccs.tencentyun.com/justsoso-production", drainSeconds: 30},
 }
 
 func findEnvironment(name string) (environment, bool) {

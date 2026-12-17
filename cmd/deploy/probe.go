@@ -28,6 +28,7 @@ func (h healthResponse) matches(s slot, env string, allowLegacy bool) bool {
 
 // 通过网关探测当前实际路由到的应用颜色和版本。
 // 使用实例注入的 HTTP 客户端，超时和取消信号均能终止探测。
+// 非 2xx 一律视为探测失败，由调用方决定重试还是按网关不可达处理。
 func (cfg deployment) probeGatewayRoute(ctx context.Context) (healthResponse, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%s/health", cfg.Gateway.PublishedPort), nil)
 	if err != nil {
@@ -51,10 +52,6 @@ func (cfg deployment) probeGatewayRoute(ctx context.Context) (healthResponse, er
 	}
 	if hr.Color == "" {
 		return healthResponse{}, fmt.Errorf("/health 响应缺少颜色字段")
-	}
-	// 保留可识别的路由，避免清理时将异常的成功响应当作网关离线。
-	if resp.StatusCode != http.StatusOK {
-		hr.Status = fmt.Sprintf("HTTP %d", resp.StatusCode)
 	}
 	return hr, nil
 }

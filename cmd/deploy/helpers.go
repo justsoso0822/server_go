@@ -8,11 +8,16 @@ import (
 	"time"
 )
 
+// 镜像仓库地址（不含标签）。拼接镜像名与筛选本地镜像共用同一规则。
+func imageRepository(appName, registry string) string {
+	return registry + "/" + appName
+}
+
 // 拼接完整镜像名：registry/image:tag。
 // registry 必须是 normalizeRegistry 归一化之后的地址，否则可能拼出
 // 带协议头或空路径段的非法引用。
 func formatImageName(appName, registry, tag string) string {
-	return fmt.Sprintf("%s/%s:%s", registry, appName, tag)
+	return imageRepository(appName, registry) + ":" + tag
 }
 
 // 检查多行输出中是否包含精确匹配的行。
@@ -36,6 +41,7 @@ func appContainerName(appName, color string) string {
 }
 
 // 返回对立颜色：blue -> green, green -> blue。
+// 调用方必须先用 validColor 或 inspectSlot 保证颜色合法，此处以 panic 暴露编程错误。
 func oppositeColor(color string) string {
 	switch color {
 	case blue:
@@ -54,7 +60,8 @@ func poll(ctx context.Context, timeout, interval time.Duration, check func(conte
 	for ctx.Err() == nil {
 		last = check(ctx)
 		if last == nil {
-			return ctx.Err()
+			// 探测已成功，不能再被同时到期的超时否决。
+			return nil
 		}
 		select {
 		case <-ctx.Done():

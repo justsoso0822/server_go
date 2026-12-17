@@ -40,7 +40,9 @@ func (rt runtimeContext) writeBuildRecord(record buildRecord) error {
 	if err != nil {
 		return err
 	}
-	defer os.Remove(f.Name())
+	tmp := f.Name()
+	// Rename 成功后该路径已不存在，此处只用于失败时清理残留。
+	defer os.Remove(tmp)
 	err = json.NewEncoder(f).Encode(record)
 	if closeErr := f.Close(); err == nil {
 		err = closeErr
@@ -48,7 +50,7 @@ func (rt runtimeContext) writeBuildRecord(record buildRecord) error {
 	if err != nil {
 		return err
 	}
-	return os.Rename(f.Name(), rt.recordPath())
+	return os.Rename(tmp, rt.recordPath())
 }
 
 func (rt runtimeContext) readBuildRecord(local deployConfig) (buildRecord, error) {
@@ -71,24 +73,31 @@ func (rt runtimeContext) readBuildRecord(local deployConfig) (buildRecord, error
 	return record, nil
 }
 
+// 预留独占目录存放本次构建的镜像 ID。目录由 MkdirTemp 原子创建，
+// 不存在"先删除再交给 Docker 重建"之间被其他进程抢占文件名的窗口。
+func (rt runtimeContext) recordIIDDir() (string, error) {
+	if !filepath.IsAbs(rt.root) {
+		return "", fmt.Errorf("构建记录需要项目根目录")
+	}
+	dir := rt.projectPath(buildRecordDirectory)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return "", err
+	}
+	return os.MkdirTemp(dir, "iid-*")
+}
+
 func (cfg deployment) buildAndRecord(ctx context.Context, args []string) error {
-	f, err := cfg.recordTemp("image-*.iid")
+	dir, err := cfg.recordIIDDir()
 	if err != nil {
 		return fmt.Errorf("准备镜像 ID 文件失败: %w", err)
 	}
-	defer os.Remove(f.Name())
-	if err := f.Close(); err != nil {
-		return err
-	}
-	// 预留唯一文件名后交给 Docker 写入本次构建结果。
-	if err := os.Remove(f.Name()); err != nil {
-		return err
-	}
-	args = append(args, "--iidfile", f.Name(), ".")
+	defer os.RemoveAll(dir)
+	iidFile := filepath.Join(dir, "image.iid")
+	args = append(args, "--iidfile", iidFile, ".")
 	if err := cfg.command(ctx, args...); err != nil {
 		return err
 	}
-	data, err := os.ReadFile(f.Name())
+	data, err := os.ReadFile(iidFile)
 	if err != nil {
 		return fmt.Errorf("构建成功但无法读取本次镜像 ID，未更新构建记录: %w", err)
 	}

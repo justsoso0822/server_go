@@ -73,7 +73,7 @@ func (cfg deployment) showStatus(ctx context.Context) error {
 			fmt.Printf("%s 版本 %s，路由优先级 %d\n", s.Color, s.Version, s.Priority)
 		}
 		if err := cfg.slotIssue(slots); err != nil {
-			fmt.Println(err)
+			issues = append(issues, err)
 		}
 	}
 	g, err := cfg.gatewayState(ctx)
@@ -84,7 +84,7 @@ func (cfg deployment) showStatus(ctx context.Context) error {
 	} else if want, err := cfg.gatewayHash(ctx); err != nil {
 		issues = append(issues, err)
 	} else if _, err := g.action(want, false); err != nil {
-		fmt.Println("下次部署将被拦截", err)
+		issues = append(issues, fmt.Errorf("下次部署将被拦截: %w", err))
 	} else if !g.running {
 		fmt.Println("网关配置一致，但当前未运行，下次部署将启动网关")
 	} else {

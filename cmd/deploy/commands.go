@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
 )
 
 func (cfg deployment) build(ctx context.Context) error {
@@ -30,7 +32,15 @@ func (cfg deployment) push(ctx context.Context) error {
 }
 
 func (cfg deployment) deploy(ctx context.Context) error {
-	if err := cfg.release(ctx); err != nil {
+	err := cfg.release(ctx)
+	// 已切流但旧实例待清理时，服务其实已经恢复，必须与真正的发布失败区分开。
+	var completed *cutoverCompletedError
+	if errors.As(err, &completed) {
+		fmt.Printf("新版本已接流 %s %s，网关 http://localhost:%s\n", cfg.Env, cfg.Options.Version, cfg.Gateway.PublishedPort)
+		fmt.Fprintln(os.Stderr, completed.Error())
+		return err
+	}
+	if err != nil {
 		return err
 	}
 	fmt.Printf("发布成功 %s %s，网关 http://localhost:%s\n", cfg.Env, cfg.Options.Version, cfg.Gateway.PublishedPort)

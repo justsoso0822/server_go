@@ -12,7 +12,9 @@ const (
 	blue            = "blue"
 	green           = "green"
 	initialPriority = 100
-	// 预留高位路由优先级，读取旧实例和创建新路由都必须低于此值。
+	// 应用路由优先级上限。必须低于 traefik.dashboard.yaml 中 Dashboard 路由的优先级，
+	// 否则发布次数累积后应用的 PathPrefix(`/`) 会先于 Dashboard 匹配。
+	// 读取旧实例和创建新路由都必须低于此值。
 	priorityLimit = 1<<31 - 1 - 1000
 )
 
@@ -27,7 +29,9 @@ type slot struct {
 	Color, Version, Port string
 	Priority             int
 	ID                   string
-	Abnormal             string // 非空时仅可通过显式恢复流程处理
+	// 非空时仅可通过显式恢复流程处理。created 在发布路径被 runningSlots 过滤（槽位可复用），
+	// 在清理路径被 inspectSlots 保留（视为异常，需 discard 确认），两条路径语义不同。
+	Abnormal string
 }
 
 func (cfg deployment) runningSlots(ctx context.Context) ([]slot, error) {
@@ -35,14 +39,16 @@ func (cfg deployment) runningSlots(ctx context.Context) ([]slot, error) {
 	if err != nil {
 		return nil, err
 	}
-	result := slots[:0]
+	// created 从未启动，发布时可直接复用其槽位。
+	var result []slot
 	for _, s := range slots {
-		// created 从未启动，发布时可直接复用其槽位。
 		if s.Abnormal == "created" {
 			continue
 		}
 		result = append(result, s)
 	}
+	// 只在双实例时拦截异常：单实例异常有意放行，让新版本先接流恢复服务，
+	// 旧实例随后由 retire 拒绝清理并提示 cleanup discard，而不是把服务卡在不可用状态。
 	if len(result) == 2 {
 		if err := cfg.slotIssue(result); err != nil {
 			return nil, err
@@ -94,6 +100,8 @@ func (cfg deployment) validateSlotIdentity(color string, labels, vars map[string
 	return nil
 }
 
+// inspectSlot 的三种结果需要调用方分别处理：
+// 已停止返回 (零值, nil)，异常返回 (带 Abnormal, nil)，身份不符或解析失败返回 (零值, err)。
 func (cfg deployment) inspectSlot(ctx context.Context, color string) (slot, error) {
 	name := appContainerName(cfg.App.Name, color)
 	raw, err := cfg.output(ctx, "inspect", "--format", "{{json .}}", name)

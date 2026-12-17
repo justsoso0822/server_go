@@ -25,7 +25,7 @@ func (rt runtimeContext) localDB(ctx context.Context, start bool) error {
 		}
 	}
 	call := composeCall(cfg.EnvFile, []string{file}, vars, values, op...)
-	if err := rt.docker().write(ctx, call); err != nil {
+	if err := rt.write(ctx, call); err != nil {
 		return err
 	}
 	if !start {

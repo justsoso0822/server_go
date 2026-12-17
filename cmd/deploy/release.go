@@ -22,6 +22,8 @@ func (cfg deployment) gatewayFailureHint(err error, count int) error {
 }
 
 // 双实例恢复前无法确定当前流量归属，必须先验证两种可能的目标。
+// 返回两个候选是为了在删除任何容器之前完成全部预检：recoverSlots 会清理一侧，
+// 若等到那时才校验配置，失败就已经造成了不可逆的实例变更。
 func (cfg deployment) releaseTargets(slots []slot) []slot {
 	target := slot{Color: blue, Version: cfg.Options.Version, Port: cfg.App.Port, Priority: initialPriority}
 	for _, s := range slots {
@@ -34,7 +36,7 @@ func (cfg deployment) releaseTargets(slots []slot) []slot {
 		return []slot{target}
 	}
 	other := target
-	other.Color = green
+	target.Color, other.Color = blue, green
 	return []slot{target, other}
 }
 
@@ -62,7 +64,7 @@ func (cfg deployment) release(ctx context.Context) error {
 	}
 	fmt.Printf("[1/5] 准备镜像 %s，来源 %s\n", cfg.image(), cfg.Image.Source)
 	if cfg.Image.Source == "remote" {
-		if err := cfg.docker().write(ctx, cfg.appCompose(targets[0], "pull")); err != nil {
+		if err := cfg.write(ctx, cfg.appCompose(targets[0], "pull")); err != nil {
 			return err
 		}
 	} else if !cfg.Options.Rollback {
@@ -81,6 +83,7 @@ func (cfg deployment) release(ctx context.Context) error {
 	case 1:
 		old = slots[0]
 	case 2:
+		fmt.Println("检测到蓝绿双实例，先确认接流侧并排水清理另一侧，再复用槽位")
 		old, err = cfg.recoverSlots(ctx, slots)
 		if err != nil {
 			return err
@@ -91,7 +94,7 @@ func (cfg deployment) release(ctx context.Context) error {
 	}
 	fmt.Printf("[3/5] 启动并检查 %s\n", target.Color)
 	up := cfg.appCompose(target, "up", "-d", "--force-recreate", "--pull", "never")
-	if err := cfg.docker().write(ctx, up); err != nil {
+	if err := cfg.write(ctx, up); err != nil {
 		return fmt.Errorf("启动 %s 失败，尚未放行流量，未按名称清理容器: %w", target.Color, err)
 	}
 	// 只在成功创建并核对身份后才允许操作新实例。后续探测、放行、撤回和删除均绑定同一 ID。
@@ -135,7 +138,8 @@ func (cfg deployment) recoverSlots(ctx context.Context, slots []slot) (slot, err
 			return slot{}, fmt.Errorf("蓝绿实例同时运行，不能确认 %s 已拒绝新请求，保留两者并停止发布: %w", other.Color, err)
 		}
 	}
-	if err := cfg.retire(ctx, other); err != nil {
+	// 已决定清理另一侧，与 switchTraffic 一致：中断不能半途留下未排水的容器。
+	if err := cfg.retire(context.WithoutCancel(ctx), other); err != nil {
 		return slot{}, fmt.Errorf("双实例恢复期间清理 %s 失败，请检查两侧容器状态后再继续: %w", other.Color, err)
 	}
 	return old, nil
