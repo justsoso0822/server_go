@@ -39,14 +39,12 @@ const usageText = `用法：go run ./cmd/deploy <command> [env] [options]
 配置项（.env.<env> 优先于进程环境变量，密码请通过进程环境或 Docker 登录提供）：
   APP_NAME                         应用名、镜像名和容器名前缀
   APP_ENV / APP_CONFIG_FILE        发布时须在文件内指定环境及 config.<env>.yaml
-  APP_CORS_ORIGINS                 跨域白名单
   COMPOSE_DIR / DOCKERFILE         蓝绿 Compose 目录及 Dockerfile 路径
   GOPROXY / GOSUMDB / GOPRIVATE    Go 模块构建参数
   TRAEFIK_COMPOSE_FILE             网关 Compose 文件
   TRAEFIK_DASHBOARD_COMPOSE_FILE   Dashboard 覆盖文件
   TRAEFIK_DASHBOARD_ENABLED        是否开启 Dashboard，默认仅 local 开启
-  TRAEFIK_DASHBOARD_PORT           Dashboard 宿主机端口
-  TRAEFIK_ACCESSLOG_FORMAT         网关访问日志格式，模板缺省 json，本地配置 common
+  TRAEFIK_DASHBOARD_PORT           Dashboard 宿主机端口，仅开启面板时读取和校验
   LOCAL_DB_COMPOSE_FILE            本地数据库 Compose 文件
   LOCAL_MYSQL_PORT / LOCAL_REDIS_PORT  本地数据库端口，默认 330 和 637
   IMAGE_REGISTRY                   镜像仓库，格式 <host>[:port]/<namespace>，未配置时按环境使用默认仓库
@@ -63,6 +61,10 @@ const usageText = `用法：go run ./cmd/deploy <command> [env] [options]
   DEPLOY_KEEP_IMAGES               保留最近的本地时间标签数，另跳过本次发布版本
   IMAGE_REGISTRY_USERNAME          查询远程标签的仓库用户名，缺省读 docker login 凭证
   IMAGE_REGISTRY_PASSWORD          查询远程标签的仓库密码
+
+由 Compose 传入容器，部署工具不校验取值：
+  APP_CORS_ORIGINS                 应用读取逗号分隔的跨域白名单，非空时覆盖 YAML 的 app.allowedOrigins
+  TRAEFIK_ACCESSLOG_FORMAT         Traefik 读取访问日志格式，模板默认 json，本地配置 common
 
 示例：
   go run main.go                                 # 本地开发，默认使用 config.yaml

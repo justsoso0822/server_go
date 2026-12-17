@@ -11,6 +11,17 @@
 - 应用容器使用 UID/GID `10001:10001`，只读挂载当前环境的一个配置文件。Linux 上须让该用户可读，例如文件所有者为运维用户、组为 10001、权限为 0640。修改配置后重新发布，尤其是用原子替换更新单文件时。
 - 取消 Git 跟踪不会抹除历史记录。曾入库的 MySQL、Redis 凭证和签名密钥都应视为已泄露，需在服务端及相关客户端配套轮换。
 
+### 配置由谁读取
+
+| 配置项 | 读取方与生效方式 |
+| --- | --- |
+| `APP_ENV`、`APP_CONFIG_FILE` | 部署工具直接核对环境文件中的值。两项都必须显式填写，不能靠进程环境变量补齐。 |
+| `APP_PORT`、`GATEWAY_PUBLISHED_PORT`、`DEPLOY_*` 等 | 部署工具按命令读取并校验，依次使用环境文件中的非空值、进程环境变量、默认值。仅开启 Dashboard 时才读取和校验 `TRAEFIK_DASHBOARD_PORT`。 |
+| `APP_CORS_ORIGINS` | Compose 通过 `app.yaml` 传给应用。应用启动时按逗号分隔来源，非空时覆盖挂载配置中的 `app.allowedOrigins`，留空则沿用 YAML。修改后重新发布应用。 |
+| `TRAEFIK_ACCESSLOG_FORMAT` | Compose 通过 `traefik.yaml` 传给 Traefik。模板默认 `json`，本地配置为 `common`。更改生效值会改变网关配置哈希，按下文的网关更新流程处理。 |
+
+最后两项由 Compose 直接传入容器，部署工具不校验其取值。调用 Compose 时，工具通过 `--env-file` 指定 `.env.<env>`，并从子进程环境移除文件里已有的同名变量。因此这两项在文件中**留空**会使用模板默认值，只有**省略该键**才会继承进程环境变量。
+
 ## 命令速查
 
 在项目根目录运行以下命令，统一加上前缀 `go run ./cmd/deploy`。`<env>` 取 `local`、`test` 或 `production`。方括号表示可选，版本必须是有效的 `YYYY-MM-DD-HH-mm-ss` 时间标签。
@@ -123,6 +134,44 @@ go run ./cmd/deploy cleanup test keep=blue discard=green
 ```
 
 强制删除前工具会再次核对待删实例的 ID 和状态。若容器已恢复或被替换，操作会停止。发布时 `created` 视为尚未启动，可直接复用其槽位。仅剩一个 `paused` 或 `restarting` 实例时，可先部署到另一侧。新实例确认接流后，旧实例清理会报错并提示手工处理。两侧均暂停或重启时先恢复一侧服务。不要用 `-f` 跳过这些检查。
+
+### 手工恢复已摘流的实例
+
+**新版本已正常接流、旧实例排水超时时，保持旧实例摘流。** 等在途请求结束后，用上面的 `cleanup` 保留接流侧，或在下次发布时自动清理。只有明确需要让已放行、仍在运行的实例重新接收请求时，才使用以下步骤。恢复后它可能立即接流，尤其是路由优先级较高时。
+
+**1. 确认目标。** 确保没有其他发布、回滚或清理正在执行。以下以测试环境蓝色实例为例，在目标主机上核对容器名、镜像、状态和版本。其他环境或颜色请替换命令中的环境名和容器名。
+
+```sh
+go run ./cmd/deploy status test
+docker ps --no-trunc --filter 'name=^/server-go-blue$' --format '{{.ID}} {{.Names}} {{.Image}} {{.Status}}'
+```
+
+将核实过的完整容器 ID 存入变量。Bash 使用 `id='完整容器ID'`，PowerShell 使用 `$id = '完整容器ID'`。后续命令读取容器内的 `APP_PORT`，无需填写网关端口。
+
+```sh
+docker exec "$id" sh -c 'echo $APP_NAME $APP_ENV $APP_COLOR $APP_VERSION $APP_CONFIG_FILE $APP_PORT'
+docker exec "$id" sh -c 'test -f /tmp/release-enabled && wget -q -O- --timeout=3 http://127.0.0.1:${APP_PORT}/health/ready'
+docker exec "$id" sh -c 'wget -q -O- --timeout=3 http://127.0.0.1:${APP_PORT}/health/detail'
+```
+
+确认环境、颜色、版本与目标一致，放行检查和就绪探测成功，并且详情中 `draining` 或 `rejecting` 为 `true`。身份不符、缺少放行文件、依赖未就绪或无法确认版本可用时，停止操作，先排查原因。不要手工创建放行文件，也不要对已撤回的失败版本执行恢复。
+
+**2. 恢复接流。** 控制接口只允许容器内回环直连。以下 POST 会同时清除摘流和拒绝新请求标记，保留在途请求计数，不改变路由优先级。
+
+```sh
+docker exec "$id" sh -c 'wget -q -O- --timeout=3 --post-data= http://127.0.0.1:${APP_PORT}/internal/control/resume-traffic'
+```
+
+**3. 核实实际路由。** 确认响应包含 `"state":"resume-traffic"`，再检查两个标记均为 `false`，且 `/health/lb` 与 `/health` 恢复正常。等待网关更新后，用 `status` 核对实际接流颜色和版本。
+
+```sh
+docker exec "$id" sh -c 'wget -q -O- --timeout=3 http://127.0.0.1:${APP_PORT}/health/detail'
+docker exec "$id" sh -c 'wget -q -O- --timeout=3 http://127.0.0.1:${APP_PORT}/health/lb'
+docker exec "$id" sh -c 'wget -q -O- --timeout=3 http://127.0.0.1:${APP_PORT}/health'
+go run ./cmd/deploy status test
+```
+
+若网关仍指向另一侧，先检查两侧的路由优先级和健康状态。确认目标版本实际接流前，保留两侧容器。
 
 ## 运行约定
 

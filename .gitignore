@@ -1,5 +1,4 @@
 *.log
-.deploy.tmp/
 .deploy.build/
 .DS_Store
 Thumbs.db
