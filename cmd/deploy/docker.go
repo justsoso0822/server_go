@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 type dockerCall struct {
@@ -110,5 +111,48 @@ func runWrite(ctx context.Context, cmd *exec.Cmd) error {
 	isolateCommand(cmd)
 	cmd.Stdout = struct{ io.Writer }{os.Stdout}
 	cmd.Stderr = struct{ io.Writer }{os.Stderr}
-	return cmd.Run()
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	return waitForWrite(done, os.Stderr, dockerWriteName(cmd.Args[1:]))
+}
+
+// 告警只显示操作名，不能输出构建参数、路径或仓库凭证。
+func dockerWriteName(args []string) string {
+	if len(args) == 0 {
+		return "docker"
+	}
+	switch args[0] {
+	case "build", "push", "tag", "exec", "stop", "rm", "rmi":
+		return "docker " + args[0]
+	case "compose":
+		// composeCall 将子命令放在 --env-file 和文件名之后。
+		for i, arg := range args {
+			if arg == "--env-file" && i+2 < len(args) {
+				switch args[i+2] {
+				case "pull", "up", "start", "stop":
+					return "docker compose " + args[i+2]
+				}
+			}
+		}
+		return "docker compose"
+	}
+	return "docker"
+}
+
+// 仅提醒，不中止写操作。即使收到中断信号也必须等到 Docker 及插件退出。
+func waitForWrite(done <-chan error, log io.Writer, operation string) error {
+	start := time.Now()
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
+	for {
+		select {
+		case err := <-done:
+			return err
+		case <-ticker.C:
+			fmt.Fprintf(log, "警告：%s 已等待 %s，部署锁仍在持有。请检查 Docker 状态和命令输出，勿删除锁文件。\n", operation, time.Since(start).Truncate(time.Second))
+		}
+	}
 }

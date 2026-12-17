@@ -116,7 +116,7 @@ func TestDockerCLISequence(t *testing.T) {
 		{"deploy local version=2026-12-17-14-05-31", "config --format", []string{"ps -a", "config --format json"}},
 		{"rollback local version=2026-12-17-14-05-31", "ps -a", []string{"ps -a"}},
 		{"cleanup local keep=green", "ps -a", []string{"ps -a"}},
-		{"status local", "", []string{"ps --filter name=demo", "network ls", "volume ls", "ps -a", "ps -a"}},
+		{"status local", "没有对应的运行实例", []string{"ps --filter name=demo", "network ls", "volume ls", "ps -a", "ps -a"}},
 		{"status", "", []string{"inspect --format", "inspect --format", "ps --filter name=demo", "network ls", "volume ls"}},
 		{"status", "volume ls", []string{"inspect --format", "inspect --format", "ps --filter name=demo", "network ls", "volume ls"}},
 		{"start-local-db", "", []string{"up -d"}},
@@ -306,8 +306,9 @@ func TestCLIConfigIsolation(t *testing.T) {
 		if err := os.WriteFile(path, []byte(content+"DEPLOY_DRAIN_TIMEOUT_SECONDS=bad\n"), 0600); err != nil {
 			t.Fatal(err)
 		}
-		if err := rt.run(t.Context(), []string{"status", "local"}); err != nil || gateway.count("route.blue") != 1 {
-			t.Fatalf("未完成状态探测，%v", err)
+		// 替身返回空容器列表，网关仍能响应，此时必须报告路由无对应实例。
+		if err := rt.run(t.Context(), []string{"status", "local"}); err == nil || !strings.Contains(err.Error(), "没有对应的运行实例") || gateway.count("route.blue") != 1 {
+			t.Fatalf("未正确核对网关与容器，%v", err)
 		}
 		if err := os.WriteFile(path, []byte(content+"GATEWAY_CONTAINER_PORT=bad\nTRAEFIK_DASHBOARD_ENABLED=bad\n"), 0600); err != nil {
 			t.Fatal(err)

@@ -122,6 +122,9 @@ func (cfg deployment) recoverSlots(ctx context.Context, slots []slot) (slot, err
 	if err != nil {
 		return slot{}, cfg.recoveryHint(fmt.Errorf("网关返回了未知颜色 %q", current.Color), len(slots))
 	}
+	if err := cfg.checkKeeper(ctx, old); err != nil {
+		return slot{}, cfg.recoveryHint(fmt.Errorf("接流实例 %s 不可用: %w", old.Color, err), len(slots))
+	}
 	if err := cfg.confirmGatewayRoute(ctx, old); err != nil {
 		return slot{}, cfg.recoveryHint(err, len(slots))
 	}
@@ -137,6 +140,10 @@ func (cfg deployment) recoverSlots(ctx context.Context, slots []slot) (slot, err
 		if _, err := cfg.exec(ctx, other, "test", "!", "-f", gateFile); err != nil {
 			return slot{}, fmt.Errorf("蓝绿实例同时运行，不能确认 %s 已拒绝新请求，保留两者并停止发布: %w", other.Color, err)
 		}
+	}
+	// 网关确认和残留实例检查期间，接流侧可能已摘流或失去就绪状态。
+	if err := cfg.checkKeeper(ctx, old); err != nil {
+		return slot{}, cfg.recoveryHint(fmt.Errorf("排水前复检 %s 失败: %w", old.Color, err), len(slots))
 	}
 	// 已决定清理另一侧，与 switchTraffic 一致：中断不能半途留下未排水的容器。
 	if err := cfg.retire(context.WithoutCancel(ctx), other); err != nil {

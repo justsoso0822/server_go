@@ -7,7 +7,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -75,6 +77,44 @@ func TestSelectKeep(t *testing.T) {
 	if _, _, err := selectKeep(slots[:1], "green"); err == nil {
 		t.Fatal("不允许清理唯一实例")
 	}
+}
+
+func TestWriteProgress(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"build", "--build-arg", "GOPROXY=private"}, "docker build"},
+		{[]string{"push", "private/app:version"}, "docker push"},
+		{[]string{"compose", "-f", "private.yaml", "--env-file", ".env.test", "up", "-d"}, "docker compose up"},
+		{[]string{"compose", "--env-file", "private", "pull"}, "docker compose pull"},
+		{[]string{"exec", "id", "touch", gateFile}, "docker exec"},
+	} {
+		if got := dockerWriteName(tc.args); got != tc.want {
+			t.Errorf("告警操作名 %q，期望 %q", got, tc.want)
+		}
+	}
+	synctest.Test(t, func(t *testing.T) {
+		var log strings.Builder
+		done := make(chan error)
+		result := make(chan error, 1)
+		go func() { result <- waitForWrite(done, &log, "docker push") }()
+		time.Sleep(59 * time.Second)
+		synctest.Wait()
+		if log.Len() != 0 {
+			t.Fatal("提前告警", log.String())
+		}
+		time.Sleep(62 * time.Second)
+		synctest.Wait()
+		if strings.Count(log.String(), "docker push") != 2 || !strings.Contains(log.String(), "1m0s") || !strings.Contains(log.String(), "2m0s") {
+			t.Fatal("未按分钟报告累计等待时间", log.String())
+		}
+		want := errors.New("写操作失败")
+		done <- want
+		if err := <-result; err != want {
+			t.Fatal("未返回写操作原始错误", err)
+		}
+	})
 }
 
 func TestInterruptedOperationWaitsForWriter(t *testing.T) {

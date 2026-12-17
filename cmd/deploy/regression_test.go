@@ -134,11 +134,19 @@ func TestDeployReportsCompletedCutover(t *testing.T) {
 func TestStatusIssuesAffectResult(t *testing.T) {
 	const route = `{"status":"ok","color":"blue","version":"2026-12-17-14-05-31","environment":"test"}`
 	for _, tc := range []struct {
-		name, abnormal, gatewayHash, want string
+		name, abnormal, gatewayHash, response, want string
 	}{
-		{"状态正常", "", strings.Repeat("a", 64), ""},
-		{"实例异常", "restarting", strings.Repeat("a", 64), "restarting"},
-		{"部署将被拦截", "", strings.Repeat("b", 64), "下次部署将被拦截"},
+		{"状态正常", "", "a", route, ""},
+		{"绿色接流", "", "a", strings.Replace(route, "blue", "green", 1), ""},
+		{"实例异常", "restarting", "a", route, "restarting"},
+		{"部署将被拦截", "", "b", route, "下次部署将被拦截"},
+		{"未知颜色", "", "a", strings.Replace(route, "blue", "red", 1), "未知颜色"},
+		{"环境不符", "", "a", strings.Replace(route, "test", "production", 1), "production"},
+		{"版本不符", "", "a", strings.Replace(route, "05-31", "05-32", 1), "05-32"},
+		{"版本缺失", "", "a", `{"status":"ok","color":"blue","environment":"test"}`, "不符"},
+		{"异常响应", "", "a", strings.Replace(route, "ok", "unavailable", 1), "异常状态"},
+		{"兼容旧版", "", "a", `{"color":"blue","version":"2026-12-17-14-05-31"}`, ""},
+		{"旧版也须核对版本", "", "a", `{"color":"blue","version":"wrong"}`, "不符"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := deployment{
@@ -150,8 +158,8 @@ func TestStatusIssuesAffectResult(t *testing.T) {
 					Gateway: gatewayConfig{PublishedPort: "12345", ComposeFile: "traefik.yaml"},
 				},
 			}
-			cfg.executor = &statusDocker{abnormal: tc.abnormal, gatewayHash: tc.gatewayHash, wantHash: strings.Repeat("a", 64)}
-			cfg.probeClient = &http.Client{Transport: fixedRoute{route}}
+			cfg.executor = &statusDocker{abnormal: tc.abnormal, gatewayHash: strings.Repeat(tc.gatewayHash, 64), wantHash: strings.Repeat("a", 64)}
+			cfg.probeClient = &http.Client{Transport: fixedRoute{tc.response}}
 			err := cfg.showStatus(t.Context())
 			if (err == nil) != (tc.want == "") || err != nil && !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("status 结果 %v，期望包含 %q", err, tc.want)

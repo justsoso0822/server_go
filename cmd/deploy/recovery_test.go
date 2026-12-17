@@ -101,6 +101,35 @@ func TestReleaseRetriesAndRecovery(t *testing.T) {
 	})
 }
 
+func TestAutomaticRecoveryChecksKeeper(t *testing.T) {
+	for _, tc := range []struct{ name, key, reply, match string }{
+		{"首次检查失败", "status.blue#1", "unhealthy", "接流实例 blue 不可用"},
+		{"确认后失去健康", "status.blue#2", "unhealthy", "Docker 状态"},
+		{"放行标记丢失", "marker.blue#2", "", "放行标记缺失"},
+		{"就绪检查失败", "ready.blue#2", "", "就绪检查失败"},
+		{"负载均衡检查失败", "lb.blue#2", "", "接流检查失败"},
+		{"已摘流", "detail.blue#2", `{"color":"blue","activeRequests":0,"draining":true,"rejecting":false}`, "已摘流"},
+		{"拒绝新请求", "detail.blue#2", `{"color":"blue","activeRequests":0,"rejecting":true}`, "已摘流"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			simulate(t, func(s *scenario) {
+				s.slots["green"] = "2026-12-17-14-05-30"
+				if tc.reply == "" {
+					s.faults[tc.key] = 1
+				} else {
+					s.replies[tc.key] = tc.reply
+				}
+				s.expect(s.cfg.release(s.t.Context()), tc.match, "blue,green")
+				for _, op := range []string{"reject.", "stop.", "remove.", "up."} {
+					if s.count(op+blue)+s.count(op+green) != 0 {
+						s.t.Fatal("保留实例检查失败后不应修改应用容器", s.events)
+					}
+				}
+			})
+		})
+	}
+}
+
 func TestDrainFaults(t *testing.T) {
 	for _, tc := range []struct {
 		name, state, detail string

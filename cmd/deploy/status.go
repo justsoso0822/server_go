@@ -66,8 +66,9 @@ func (cfg deployment) showStatus(ctx context.Context) error {
 	if cfg.Env == "" {
 		return nil
 	}
-	if slots, err := cfg.inspectSlots(ctx); err != nil {
-		issues = append(issues, fmt.Errorf("实例检查失败, %w", err))
+	slots, slotErr := cfg.inspectSlots(ctx)
+	if slotErr != nil {
+		issues = append(issues, fmt.Errorf("实例检查失败, %w", slotErr))
 	} else {
 		for _, s := range slots {
 			fmt.Printf("%s 版本 %s，路由优先级 %d\n", s.Color, s.Version, s.Priority)
@@ -95,8 +96,32 @@ func (cfg deployment) showStatus(ctx context.Context) error {
 		return errors.Join(append(issues, fmt.Errorf("网关探测失败, %w", err))...)
 	}
 	fmt.Printf("当前网关路由 %s，版本 %s\n", route.Color, route.Version)
-	if !route.healthy() {
-		issues = append(issues, fmt.Errorf("网关 /health 返回异常状态 %q", route.Status))
+	if slotErr == nil {
+		if err := cfg.checkStatusRoute(route, slots); err != nil {
+			issues = append(issues, err)
+		}
 	}
 	return errors.Join(issues...)
+}
+
+func (cfg deployment) checkStatusRoute(route healthResponse, slots []slot) error {
+	if !route.healthy() {
+		return fmt.Errorf("网关 /health 返回异常状态 %q", route.Status)
+	}
+	if !validColor(route.Color) {
+		return fmt.Errorf("网关返回未知颜色 %q", route.Color)
+	}
+	for _, s := range slots {
+		if s.Color != route.Color {
+			continue
+		}
+		if !route.matches(s, cfg.Env, true) {
+			return fmt.Errorf("网关路由与 %s 实例不符，期望环境 %q、版本 %q，收到环境 %q、版本 %q", s.Color, cfg.Env, s.Version, route.Environment, route.Version)
+		}
+		if route.Environment == "" {
+			fmt.Println("警告：旧版 /health 未返回环境，已核对容器环境、路由颜色和版本")
+		}
+		return nil
+	}
+	return fmt.Errorf("网关路由 %s 没有对应的运行实例", route.Color)
 }

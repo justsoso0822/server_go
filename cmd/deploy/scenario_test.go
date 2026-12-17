@@ -233,7 +233,7 @@ func (s *scenario) read(ctx context.Context, call dockerCall) (string, error) {
 			}
 			return s.reply("reject."+c, "{}")
 		case "/health/detail":
-			return s.reply("detail."+c, fmt.Sprintf(`{"color":"%s","rejecting":true,"activeRequests":0}`, c))
+			return s.reply("detail."+c, fmt.Sprintf(`{"color":"%s","rejecting":%t,"activeRequests":0}`, c, s.count("reject."+c) > 0))
 		}
 	case "images":
 		return s.reply("images", "")
