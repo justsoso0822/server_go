@@ -30,8 +30,8 @@ func (p *buildRecordPushProbe) write(_ context.Context, call dockerCall) error {
 func TestLocalBuildRecord(t *testing.T) {
 	requireLocalDocker(t)
 	cfg, _ := isolatedBuildRecord(t)
-	cfg.AppName = "hc-build-record-" + strings.ToLower(rand.Text()[:10])
-	cfg.Dockerfile = cfg.projectPath("Dockerfile")
+	cfg.App.Name = "hc-build-record-" + strings.ToLower(rand.Text()[:10])
+	cfg.Build.Dockerfile = cfg.projectPath("Dockerfile")
 	for file, content := range map[string]string{
 		"Dockerfile":    "FROM scratch\nCOPY marker /marker\n",
 		"marker":        "本地构建记录测试\n",

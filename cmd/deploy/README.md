@@ -114,7 +114,7 @@ go run ./cmd/deploy cleanup test keep=blue
 
 若网关探测持续失败（包括连接失败、非 2xx 响应或无法解析路由），须人工核实保留的版本。明确接受无法从网关判断流量归属的风险后，才可使用 `cleanup test keep=blue offline=true`。它仍检查蓝色实例的容器健康、就绪、负载均衡和排水状态，带路由优先级的实例还会检查放行标记。绿色排水失败会保留容器。若探测得到的路由指向不同颜色或版本，离线选项也会拒绝清理。清理不会修复网关本身。
 
-当网关不可达且保留目标优先级更低时，工具会拦截并提示指定 `discard=另一颜色`。确认接流情况后才能补上该参数。运行中的容器仍须正常排空。
+当网关不可达且保留目标优先级不高于待清理实例时，工具会拦截并提示指定 `discard=另一颜色`。旧版缺少优先级标签时按 0 计算，因此两侧都没有标签也会要求确认。确认接流情况后才能补上该参数。运行中的容器仍须正常排空。
 
 若绿色实例处于 `restarting`、`paused` 或 `created`，普通清理会拒绝强删。先核实蓝色实例能独立服务，在接受可能丢失绿色在途请求的前提下执行以下命令。
 
@@ -127,12 +127,14 @@ go run ./cmd/deploy cleanup test keep=blue discard=green
 ## 运行约定
 
 - `.env.<env>` 中的 `APP_ENV` 和 `APP_CONFIG_FILE` 必须分别匹配环境名和 `config.<env>.yaml`。发布工具会生成 `APP_IMAGE`、`APP_VERSION`、`APP_COLOR`、`RELEASE_PRIORITY` 和 `APP_STOP_GRACE_SECONDS`，无需手动设置。
+- `APP_NAME` 同时用作 Compose 项目名和镜像名。使用小写字母和数字，分隔符可用连字符或一至两个下划线。应用、网关、启用的面板及本地数据库端口取值为 1 到 65535。
 - 按仓库内的环境文件，本地网关端口为 17001，测试和生产为 7001。健康检查超时均为 60 秒。切流确认超时本地和测试为 30 秒，生产为 60 秒，均要求连续 9 次命中目标颜色与版本。未配置切流超时时回退到 30 秒。
 - 发布或回滚成功后按镜像创建时间清理当前应用仓库的本地时间标签，`DEPLOY_KEEP_IMAGES` 默认保留最近 10 个，并跳过本次发布版本。清理失败会告警，不会撤回已成功的发布。
 - 未指定环境的 `status` 在无法识别运行环境时会跳过端口探测，可使用 `status local` 等显式指定。
-- 第一次 Ctrl+C 会取消常规查询并阻止新的常规写操作，恢复流程及切流确认后的排水仍会执行。重复按键不会强制退出。中断时等待已开始的 Docker 写操作退出再释放锁。若 Docker 卡住，部署也会等待，避免另一轮操作并发改写同一容器。
+- 第一次 Ctrl+C 会取消常规查询并阻止新的常规写操作。发布前清理上次残留的双实例时也可能中断，请用 `status` 核实。进入本次切流后，失败时的回切和确认成功后的排水仍会执行。重复按键不会强制退出。工具会等待已开始的 Docker 写操作退出再释放锁。
 - 生产排水默认 30 秒，本地和测试默认 15 秒。容器停止宽限期取环境默认值和实际排水秒数中的较大值，再加 5 秒。应用优雅退出时间由 `server.gracefulTimeout` 独立控制，生产模板为 30 秒，本地和测试模板为 15 秒。若 YAML 未设置正值，应用在所有环境都回退到 15 秒。调大此值时请同步调大 `DEPLOY_DRAIN_TIMEOUT_SECONDS`。
-- `tags` 查询超时为 60 秒，含 Docker 凭证助手（超时 10 秒）、令牌交换和分页。每次 HTTP 请求超时为 15 秒，可按 Ctrl+C 取消。`IMAGE_REGISTRY_USERNAME` 和 `IMAGE_REGISTRY_PASSWORD` 仅用于查询标签，推送与拉取由 Docker 处理认证。
+- `tags` 默认通过 HTTPS 查询 `IMAGE_REGISTRY`，显式配置 `http://` 时只允许匿名查询，不读取登录凭证。私有仓库和令牌服务请使用 HTTPS。`IMAGE_REGISTRY_USERNAME` 和 `IMAGE_REGISTRY_PASSWORD` 仅用于查询标签。未指定账号时优先使用仓库专用凭证助手，其次为全局助手，未配置助手时才读取 Docker 的 `auths`。推送与拉取的协议和认证由 Docker 处理。
+- `tags` 查询超时为 60 秒，含 Docker 凭证助手（超时 10 秒）、令牌交换和分页。每次 HTTP 请求超时为 15 秒，可按 Ctrl+C 取消。
 - 构建参数 `GOPROXY`、`GOSUMDB`、`GOPRIVATE` 优先使用对应 `.env.<env>` 的非空值，再读取进程环境变量，最后使用默认值。请勿在构建参数中放入密码。
 - 本地数据服务保留宿主机端口 330 和 637。若系统不允许绑定低端口，可在 `.env.local` 配置 `LOCAL_MYSQL_PORT`、`LOCAL_REDIS_PORT`，同步修改宿主机直跑使用的 `manifest/config/config.yaml`。容器内仍用 3306 和 6379。默认 `local.yaml` 直接定义本地开发数据库的初始凭证，不读取宿主机的 `MYSQL_ROOT_PASSWORD`。
 - 现有 Compose 项目和网络名保持不变。停止本地数据库用 `stop-local-db`，只停止 mysql 和 redis，保留容器、数据卷和网络。避免对整个共享项目执行 `down`。
@@ -142,10 +144,23 @@ go run ./cmd/deploy cleanup test keep=blue discard=green
 ### 模块职责
 
 - `main.go` 负责进程入口和统一错误输出，`cli.go` 负责参数、帮助和命令分发。配置、时间格式、镜像引用和排序使用独立函数。
-- `config.go` 按镜像、构建、发布三层加载配置。推送和标签查询只依赖仓库与应用标识，构建增加端口、Dockerfile 和 Go 模块参数。启动和停止本地数据库只读取本地 Compose 所需配置。网关或排水参数无效不会阻断镜像命令。
+- `config.go` 按命令组合应用、镜像、构建、网关、发布策略五组配置。`config_env.go` 解析环境文件，按文件、进程环境、默认值的优先级取值。`config_validate.go` 校验名称、仓库、端口、布尔值、正整数和超时。`runtime.go` 将本次执行的版本、回滚标记和强制替换网关选项放在 `executionOptions` 中。
 - `docker.go` 负责命令执行、超时和写操作等待，`compose.go` 负责变量注入和应用配置验证，`slots.go` 负责容器识别。发布实例独立持有运行上下文、Docker 执行器和 HTTP 客户端，测试可替换这些外部边界。
 - `gateway.go` 负责网关规划和应用，`release.go` 负责发布预检、目标选择和双实例恢复，`traffic.go` 负责切流和回切，`drain.go` 负责排水，`container.go` 负责容器操作，`cleanup.go` 负责显式恢复。发布先只读检查目标槽位 Compose 和网关变化权限，再准备镜像，之后才允许修改网关及清理残留实例。镜像准备期间网关配置改变会停止发布。
 - `images.go`、`push.go`、`build_record.go` 分别负责镜像构建与保留、推送、最近成功构建记录。`tags.go` 负责标签命令和稳定排序，`registry.go`、`registry_auth.go` 分别负责仓库 HTTP 协议和凭证读取。底层操作返回错误，命令入口统一处理。
+
+### 各命令依赖的配置
+
+| 命令 | 读取和校验的配置 |
+| --- | --- |
+| `tags`、`push` | 应用名、镜像仓库。查询标签按需读取认证信息，跨环境推送还会读取本地镜像标识。 |
+| `build` | 应用名、镜像仓库、应用端口、Dockerfile 和 Go 模块参数。 |
+| `status` | 应用标识、环境绑定和网关配置，用于识别已有实例、比对网关哈希和探测路由。无法自动识别环境时只列出资源。 |
+| `cleanup` | 应用标识、环境绑定、网关宿主机端口、切流超时及确认次数、排水超时。 |
+| `deploy`、`rollback` | 应用、镜像、网关和完整发布策略。只有 `deploy` 且 `IMAGE_SOURCE=local` 时才解析构建参数。 |
+| `start-local-db`、`stop-local-db` | 本地应用名、数据库 Compose 文件及 MySQL 和 Redis 端口。 |
+
+环境绑定要求目标文件显式声明匹配的 `APP_ENV` 和 `APP_CONFIG_FILE`。检查已有实例时，应用端口来自容器自身。即使新版本的镜像仓库或应用端口配置错误，仍可查看状态、按原有安全检查恢复双实例。
 
 ### 执行测试
 

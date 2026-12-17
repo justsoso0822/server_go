@@ -24,14 +24,14 @@ func TestReleasePreflightPreservesContainers(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			simulate(t, func(s *scenario) {
 				s.hash = "outdated"
-				s.cfg.ForceGatewayReplacement = true
+				s.cfg.Options.ForceGatewayReplacement = true
 				remain := "blue"
 				if tc.dual {
 					s.slots["green"] = "2026-12-17-14-05-30"
 					remain = "blue,green"
 				}
 				if tc.local {
-					s.cfg.ImageSource = "local"
+					s.cfg.Image.Source = "local"
 				}
 				if tc.reply != "" {
 					s.replies[tc.key] = tc.reply
@@ -68,11 +68,11 @@ func TestReleaseRejectsUnverifiedTarget(t *testing.T) {
 					if err != nil {
 						s.t.Fatal(err)
 					}
-					raw = strings.Replace(raw, "APP_VERSION=", "APP_VERSION="+s.cfg.Version, 1)
+					raw = strings.Replace(raw, "APP_VERSION=", "APP_VERSION="+s.cfg.Options.Version, 1)
 					raw = strings.Replace(raw, `"99"`, `"101"`, 1)
 					switch tc.name {
 					case "版本变化":
-						raw = strings.Replace(raw, s.cfg.Version, "old", 1)
+						raw = strings.Replace(raw, s.cfg.Options.Version, "old", 1)
 					case "缺少ID":
 						raw = strings.Replace(raw, "id-green", "", 1)
 					case "已暂停":

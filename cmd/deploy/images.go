@@ -13,16 +13,24 @@ type cleanupImageLine struct {
 	createdTS           time.Time
 }
 
+func (cfg deployConfig) imageRef(version string) string {
+	return formatImageName(cfg.App.Name, cfg.Image.Registry, version)
+}
+
+func (cfg deployment) image() string {
+	return cfg.imageRef(cfg.Options.Version)
+}
+
 func (cfg deployment) buildImage(ctx context.Context) error {
 	buildArgs := []string{
 		"build",
-		"--build-arg", "APP_VERSION=" + cfg.Version,
-		"--build-arg", "APP_PORT=" + cfg.AppPort,
-		"--build-arg", "GOPROXY=" + cfg.GoProxy,
-		"--build-arg", "GOSUMDB=" + cfg.GoSumDB,
-		"--build-arg", "GOPRIVATE=" + cfg.GoPrivate,
+		"--build-arg", "APP_VERSION=" + cfg.Options.Version,
+		"--build-arg", "APP_PORT=" + cfg.App.Port,
+		"--build-arg", "GOPROXY=" + cfg.Build.GoProxy,
+		"--build-arg", "GOSUMDB=" + cfg.Build.GoSumDB,
+		"--build-arg", "GOPRIVATE=" + cfg.Build.GoPrivate,
 		"-t", cfg.image(),
-		"-f", cfg.Dockerfile,
+		"-f", cfg.Build.Dockerfile,
 	}
 	// 直接保存 Docker 本次构建返回的 ID，避免后续从可变标签猜测构建结果。
 	if cfg.Env == "local" {
@@ -33,12 +41,12 @@ func (cfg deployment) buildImage(ctx context.Context) error {
 
 // 保留最近的镜像和正在使用的版本。
 func (cfg deployment) cleanupOldImages(ctx context.Context) {
-	if cfg.KeepImages <= 0 {
+	if cfg.Release.KeepImages <= 0 {
 		return
 	}
-	fmt.Printf("\n[cleanup] 清理旧镜像，保留最近 %d 个版本\n", cfg.KeepImages)
+	fmt.Printf("\n[cleanup] 清理旧镜像，保留最近 %d 个版本\n", cfg.Release.KeepImages)
 
-	reference := fmt.Sprintf("%s/%s", cfg.Registry, cfg.AppName)
+	reference := fmt.Sprintf("%s/%s", cfg.Image.Registry, cfg.App.Name)
 	output, err := cfg.output(ctx, "images",
 		"--filter", fmt.Sprintf("reference=%s:*", reference),
 		"--format", "{{.Repository}}:{{.Tag}}|{{.CreatedAt}}",
@@ -92,17 +100,17 @@ func (cfg deployment) cleanupOldImages(ctx context.Context) {
 		return versions[i].ref > versions[j].ref
 	})
 
-	if len(versions) <= cfg.KeepImages {
+	if len(versions) <= cfg.Release.KeepImages {
 		fmt.Printf("[cleanup] 共 %d 个时间版本，无需清理\n", len(versions))
 		return
 	}
 
 	deleted := 0
-	for _, img := range versions[cfg.KeepImages:] {
+	for _, img := range versions[cfg.Release.KeepImages:] {
 		if ctx.Err() != nil {
 			return
 		}
-		if img.tag == cfg.Version {
+		if img.tag == cfg.Options.Version {
 			continue
 		}
 		if err := cfg.command(ctx, "rmi", img.ref); err == nil {

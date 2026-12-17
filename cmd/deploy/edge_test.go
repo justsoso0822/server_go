@@ -57,7 +57,11 @@ func TestDualSlotInterruption(t *testing.T) {
 						s.faults["marker.green"] = -1
 					}
 				}
-				s.expect(s.cfg.release(s.t.Context()), tc.match, tc.slots)
+				err := s.cfg.release(s.t.Context())
+				s.expect(err, tc.match, tc.slots)
+				if tc.name == "读取残留状态失败" && !strings.Contains(err.Error(), "cleanup") {
+					s.t.Fatal("双实例恢复提示缺少 cleanup 指引", err)
+				}
 				if tc.match != "" && s.count("up.green")+s.count("up.blue") != 0 {
 					s.t.Fatal("不明确的双实例状态不能重新创建容器")
 				}
@@ -72,6 +76,7 @@ func TestKeeperRecheckedBeforeDeletion(t *testing.T) {
 		{"保留实例拒绝请求", "detail.blue#2", `{"color":"blue","activeRequests":0,"rejecting":true}`, "已摘流"},
 		{"状态不全", "detail.blue#2", "{}", "不完整"},
 		{"网关中途切换", "route.blue", `{"color":"green","version":"2026-12-17-14-05-30"}`, "网关期望"},
+		{"网关状态异常不能降级离线清理", "route.blue", `{"color":"blue","version":"2026-12-17-14-05-31","status":"unavailable"}`, "网关期望"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			simulate(t, func(s *scenario) {
@@ -97,7 +102,7 @@ func TestKeeperRecheckedBeforeDeletion(t *testing.T) {
 		s.slots["green"] = "2026-12-17-14-05-30"
 		s.replies["detail.blue"] = `{"color":"blue","activeRequests":0,"rejecting":false}`
 		s.faults["route.blue"] = -1
-		ctx, cancel := context.WithTimeout(s.t.Context(), s.cfg.CutoverTimeout/2)
+		ctx, cancel := context.WithTimeout(s.t.Context(), s.cfg.Release.CutoverTimeout/2)
 		defer cancel()
 		if err := s.cfg.cleanupSlots(ctx, "blue", true, ""); !errors.Is(err, context.DeadlineExceeded) || s.count("reject.green") > 0 {
 			s.t.Fatal(err, s.events)
@@ -106,7 +111,7 @@ func TestKeeperRecheckedBeforeDeletion(t *testing.T) {
 }
 
 func TestContainerAndGatewayDrift(t *testing.T) {
-	for _, tc := range []string{"配置环境不符", "挂载目录", "配置可写", "实例暂停", "实例重启", "优先级非法", "网关状态损坏", "网关哈希非法", "重建后检查失败", "重建后哈希仍旧", "实例停止"} {
+	for _, tc := range []string{"配置环境不符", "应用名不符", "挂载目录", "配置可写", "实例暂停", "实例重启", "优先级非法", "网关状态损坏", "网关哈希非法", "重建后检查失败", "重建后哈希仍旧", "实例停止"} {
 		t.Run(tc, func(t *testing.T) {
 			simulate(t, func(s *scenario) {
 				ctx := s.t.Context()
@@ -135,7 +140,7 @@ func TestContainerAndGatewayDrift(t *testing.T) {
 						s.t.Fatalf("容器识别错误 %v %v", slots, err)
 					}
 					return
-				case "配置环境不符", "挂载目录", "配置可写":
+				case "配置环境不符", "应用名不符", "挂载目录", "配置可写":
 					raw, err := s.cfg.read(ctx, s.cfg.appCompose(slot{Color: green, Priority: s.priority}, "config", "--format", "json"))
 					if err != nil {
 						s.t.Fatal(err)
@@ -143,6 +148,8 @@ func TestContainerAndGatewayDrift(t *testing.T) {
 					switch tc {
 					case "配置环境不符":
 						raw = strings.ReplaceAll(raw, `"APP_ENV":"test"`, `"APP_ENV":"production"`)
+					case "应用名不符":
+						raw = strings.ReplaceAll(raw, `"APP_NAME":"demo"`, `"APP_NAME":"other"`)
 					case "挂载目录":
 						raw = strings.ReplaceAll(raw, "/app/manifest/config/config.test.yaml", "/app/manifest/config")
 					case "配置可写":
@@ -154,11 +161,11 @@ func TestContainerAndGatewayDrift(t *testing.T) {
 				case "网关哈希非法":
 					s.replies["hash"] = "traefik " + strings.Repeat("z", 64)
 				default:
-					s.cfg.DashboardEnabled = true
-					s.cfg.ForceGatewayReplacement = true
+					s.cfg.Gateway.DashboardEnabled = true
+					s.cfg.Options.ForceGatewayReplacement = true
 					s.hash = "old"
 					if tc == "重建后检查失败" {
-						s.faults["inspect.gateway#2"] = -1
+						s.faults["inspect-after-up.gateway"] = -1
 					} else {
 						raw, err := s.cfg.output(ctx, "inspect", "--format", "{{json .}}", "demo-gateway")
 						if err != nil {
@@ -264,6 +271,121 @@ func TestOfflineLowerPriority(t *testing.T) {
 					s.t.Fatal(s.events)
 				}
 			}
+		})
+	}
+}
+
+func TestOfflineEqualPriorityRequiresDiscard(t *testing.T) {
+	for _, legacy := range []bool{false, true} {
+		t.Run(map[bool]string{false: "同优先级", true: "旧版双实例"}[legacy], func(t *testing.T) {
+			simulate(t, func(s *scenario) {
+				t := s.t
+				s.slots["green"] = "2026-12-17-14-05-32"
+				s.replies["detail.blue"] = `{"color":"blue","activeRequests":0,"rejecting":false}`
+				for _, color := range []string{"blue", "green"} {
+					raw, err := s.cfg.output(s.t.Context(), "inspect", "--format", "{{json .}}", "demo-"+color)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if legacy {
+						raw = strings.ReplaceAll(raw, "traefik.http.routers.", "legacy.")
+					} else {
+						raw = strings.Replace(raw, `"99"`, `"100"`, 1)
+					}
+					s.replies["inspect."+color] = raw
+				}
+				s.faults["route.blue"] = -1
+				err := s.cfg.cleanupSlots(s.t.Context(), "blue", true, "")
+				s.expect(err, "discard=green", "blue,green")
+				if s.count("reject.green") != 0 {
+					t.Fatal("未显式确认时启动了清理", s.events)
+				}
+				s.expect(s.cfg.cleanupSlots(t.Context(), "blue", true, "green"), "", "blue")
+				if s.count("reject.green") == 0 || s.count("force.green") != 0 {
+					t.Fatal("确认后仍应正常排水", s.events)
+				}
+			})
+		})
+	}
+}
+
+func TestPublishWithTwoAbnormalSlotsRequiresRecovery(t *testing.T) {
+	simulate(t, func(s *scenario) {
+		t := s.t
+		s.slots["green"] = "2026-12-17-14-05-32"
+		for color, status := range map[string]string{"blue": "paused", "green": "restarting"} {
+			raw, err := s.cfg.output(s.t.Context(), "inspect", "--format", "{{json .}}", "demo-"+color)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw = strings.Replace(raw, `"Running":true`, `"Running":true,"Status":"`+status+`"`, 1)
+			s.replies["inspect."+color] = raw
+		}
+		slots, err := s.cfg.runningSlots(s.t.Context())
+		if err == nil || !strings.Contains(err.Error(), "请先恢复其中一侧") || strings.Contains(err.Error(), "cleanup") || len(slots) != 0 {
+			t.Fatalf("异常双实例提示不正确: slots=%v err=%v", slots, err)
+		}
+	})
+}
+
+func TestGatewayFailureDoesNotSuggestCleanup(t *testing.T) {
+	simulate(t, func(s *scenario) {
+		t := s.t
+		s.slots["green"] = "2026-12-17-14-05-30"
+		s.replies["hash"] = "invalid"
+		err := s.cfg.release(s.t.Context())
+		if err == nil || strings.Contains(err.Error(), "cleanup") || !strings.Contains(err.Error(), "应用实例均未修改") {
+			t.Fatalf("网关故障提示不准确: %v", err)
+		}
+		if s.count("up.green")+s.count("up.blue") != 0 {
+			t.Fatal("网关预检失败后仍启动了应用实例", s.events)
+		}
+	})
+}
+
+func TestGatewayMustBeRunningAfterStart(t *testing.T) {
+	simulate(t, func(s *scenario) {
+		t := s.t
+		raw, err := s.cfg.output(s.t.Context(), "inspect", "--format", "{{json .}}", "demo-gateway")
+		if err != nil {
+			t.Fatal(err)
+		}
+		stopped := strings.Replace(raw, `"Running":true`, `"Running":false`, 1)
+		s.replies["inspect.gateway"] = stopped
+		err = s.cfg.applyGateway(s.t.Context(), gatewayPlan{hash: s.hash, op: []string{"start", "traefik"}})
+		if err == nil || !strings.Contains(err.Error(), "未运行") || s.count("gateway.up") != 1 {
+			t.Fatalf("启动后已停止的网关仍被视为健康: err=%v events=%v", err, s.events)
+		}
+	})
+}
+
+func TestGatewayChangedDuringImagePreparation(t *testing.T) {
+	for _, change := range []string{"停止", "删除", "更换项目", "暂停"} {
+		t.Run(change, func(t *testing.T) {
+			simulate(t, func(s *scenario) {
+				ctx := s.t.Context()
+				plan, err := s.cfg.planGateway(ctx)
+				if err != nil {
+					s.t.Fatal(err)
+				}
+				raw, err := s.cfg.output(ctx, "inspect", "--format", "{{json .}}", "demo-gateway")
+				if err != nil {
+					s.t.Fatal(err)
+				}
+				switch change {
+				case "停止":
+					s.replies["inspect.gateway"] = strings.Replace(raw, `"Running":true`, `"Running":false`, 1)
+				case "删除":
+					s.gateway = false
+				case "更换项目":
+					s.replies["inspect.gateway"] = strings.Replace(raw, `"demo"`, `"other"`, 1)
+				case "暂停":
+					s.replies["inspect.gateway"] = strings.Replace(raw, `"Running":true`, `"Running":true,"Paused":true`, 1)
+				}
+				if err := s.cfg.applyGateway(ctx, plan); err == nil || s.count("gateway.up") != 0 {
+					s.t.Fatal(err, s.events)
+				}
+			})
 		})
 	}
 }

@@ -14,9 +14,16 @@ func (cfg deployment) recoveryHint(err error, count int) error {
 	return fmt.Errorf("蓝绿实例均在运行，已保留两者: %w。核实保留实例后可执行 cleanup %s keep=blue 或 keep=green，-f 仅用于网关配置变更", err, cfg.Env)
 }
 
+func (cfg deployment) gatewayFailureHint(err error, count int) error {
+	if count != 2 {
+		return err
+	}
+	return fmt.Errorf("%w。蓝绿应用实例均未修改，请先处理网关问题后重试", err)
+}
+
 // 双实例恢复前无法确定当前流量归属，必须先验证两种可能的目标。
 func (cfg deployment) releaseTargets(slots []slot) []slot {
-	target := slot{Color: blue, Version: cfg.Version, Port: cfg.AppPort, Priority: initialPriority}
+	target := slot{Color: blue, Version: cfg.Options.Version, Port: cfg.App.Port, Priority: initialPriority}
 	for _, s := range slots {
 		target.Priority = max(target.Priority, s.Priority+1)
 	}
@@ -32,7 +39,7 @@ func (cfg deployment) releaseTargets(slots []slot) []slot {
 }
 
 func (cfg deployment) release(ctx context.Context) error {
-	path := cfg.projectPath("manifest", "config", cfg.FileVars["APP_CONFIG_FILE"])
+	path := cfg.projectPath("manifest", "config", cfg.App.ConfigFile)
 	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
 		return fmt.Errorf("请先准备当前环境的配置文件 %s（可参考同名 .example 模板）", path)
 	}
@@ -51,21 +58,21 @@ func (cfg deployment) release(ctx context.Context) error {
 	}
 	gateway, err := cfg.planGateway(ctx)
 	if err != nil {
-		return cfg.recoveryHint(err, len(slots))
+		return cfg.gatewayFailureHint(err, len(slots))
 	}
-	fmt.Printf("[1/5] 准备镜像 %s，来源 %s\n", cfg.image(), cfg.ImageSource)
-	if cfg.ImageSource == "remote" {
+	fmt.Printf("[1/5] 准备镜像 %s，来源 %s\n", cfg.image(), cfg.Image.Source)
+	if cfg.Image.Source == "remote" {
 		if err := cfg.docker().write(ctx, cfg.appCompose(targets[0], "pull")); err != nil {
 			return err
 		}
-	} else if !cfg.Rollback {
+	} else if !cfg.Options.Rollback {
 		if err := cfg.buildImage(ctx); err != nil {
 			return err
 		}
 	}
 	fmt.Println("[2/5] 检查网关配置和健康状态")
 	if err := cfg.applyGateway(ctx, gateway); err != nil {
-		return cfg.recoveryHint(err, len(slots))
+		return cfg.gatewayFailureHint(err, len(slots))
 	}
 
 	var old slot
@@ -104,7 +111,7 @@ func (cfg deployment) release(ctx context.Context) error {
 
 // 上次可能中断在排水阶段，确认活动路由且清理另一侧后才能复用槽位。
 func (cfg deployment) recoverSlots(ctx context.Context, slots []slot) (slot, error) {
-	current, err := cfg.currentRoute(ctx, cfg.CutoverTimeout)
+	current, err := cfg.currentRoute(ctx, cfg.Release.CutoverTimeout)
 	if err != nil {
 		return slot{}, cfg.recoveryHint(err, len(slots))
 	}
@@ -117,19 +124,19 @@ func (cfg deployment) recoverSlots(ctx context.Context, slots []slot) (slot, err
 	}
 	detail, err := cfg.detail(ctx, other)
 	if err != nil {
-		return slot{}, err
+		return slot{}, cfg.recoveryHint(err, len(slots))
 	}
 	// 中断可能发生在预热阶段，或新路由已确认但旧实例尚未收到排水指令。
 	if !detail.Rejecting && old.Priority <= other.Priority {
 		if other.Priority == 0 {
-			return slot{}, fmt.Errorf("旧版双实例的活动路由不明确，保留两个容器")
+			return slot{}, cfg.recoveryHint(fmt.Errorf("旧版双实例的活动路由不明确，保留两个容器"), len(slots))
 		}
 		if _, err := cfg.exec(ctx, other, "test", "!", "-f", gateFile); err != nil {
 			return slot{}, fmt.Errorf("蓝绿实例同时运行，不能确认 %s 已拒绝新请求，保留两者并停止发布: %w", other.Color, err)
 		}
 	}
 	if err := cfg.retire(ctx, other); err != nil {
-		return slot{}, err
+		return slot{}, fmt.Errorf("双实例恢复期间清理 %s 失败，请检查两侧容器状态后再继续: %w", other.Color, err)
 	}
 	return old, nil
 }

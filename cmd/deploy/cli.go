@@ -18,7 +18,10 @@ func (rt runtimeContext) run(ctx context.Context, args []string) error {
 	}
 	env := settings.name
 	cmd := args[0]
-	cfg := deployment{runtimeContext: rt}
+	cfg := deployment{
+		runtimeContext: rt,
+		Options:        executionOptions{Rollback: cmd == "rollback", ForceGatewayReplacement: opts["force"] == "true"},
+	}
 	switch cmd {
 	case "status":
 		return cfg.status(ctx, settings)
@@ -28,8 +31,10 @@ func (rt runtimeContext) run(ctx context.Context, args []string) error {
 		cfg.deployConfig, err = rt.loadImageConfig(settings)
 	case "build":
 		cfg.deployConfig, err = rt.loadBuildConfig(settings)
-	case "deploy", "rollback", "cleanup":
-		cfg.deployConfig, err = rt.loadDeployConfig(settings)
+	case "cleanup":
+		cfg.deployConfig, err = rt.loadCleanupConfig(settings)
+	case "deploy", "rollback":
+		cfg.deployConfig, err = rt.loadDeployConfig(settings, cfg.Options.Rollback)
 	}
 	if err != nil {
 		return err
@@ -37,12 +42,10 @@ func (rt runtimeContext) run(ctx context.Context, args []string) error {
 	if cmd == "tags" {
 		return cfg.listTags(ctx)
 	}
-	cfg.Version, err = resolveVersion(cmd, env, cfg.ImageSource, opts["version"])
+	cfg.Options.Version, err = resolveVersion(cmd, env, cfg.Image.Source, opts["version"])
 	if err != nil {
 		return &usageError{message: err.Error()}
 	}
-	cfg.Rollback = cmd == "rollback"
-	cfg.ForceGatewayReplacement = opts["force"] == "true"
 	return rt.withLock(ctx, env, func(ctx context.Context) error {
 		switch cmd {
 		case "build":
@@ -90,7 +93,7 @@ const usageText = `用法：go run ./cmd/deploy <command> [env] [options]
                rollback 及 test/production 的 build/deploy 必须显式指定版本
   keep=颜色    清理时必须指定保留 blue 或 green
   offline=true 网关不可达时，核实保留目标后允许离线清理
-  discard=颜色  确认丢弃指定异常实例，或确认离线清理更高优先级实例。运行中仍须排水
+  discard=颜色  确认丢弃异常实例，或离线清理优先级等于或高于保留目标的实例。运行中仍须排水
   -f           deploy、rollback 允许重建配置变化或缺少配置哈希的网关，配置相同不重建
 
 配置项（.env.<env> 优先于进程环境变量，密码请通过进程环境或 Docker 登录提供）：
@@ -104,10 +107,10 @@ const usageText = `用法：go run ./cmd/deploy <command> [env] [options]
   TRAEFIK_DASHBOARD_ENABLED        是否开启 Dashboard，默认仅 local 开启
   TRAEFIK_DASHBOARD_PORT           Dashboard 宿主机端口
   TRAEFIK_ACCESSLOG_FORMAT         网关访问日志格式，模板缺省 json，本地配置 common
-  TRAEFIK_API_ENABLED              旧配置项，当前由 Dashboard 覆盖文件控制 API
   LOCAL_DB_COMPOSE_FILE            本地数据库 Compose 文件
   LOCAL_MYSQL_PORT / LOCAL_REDIS_PORT  本地数据库端口，默认 330 和 637
   IMAGE_REGISTRY                   镜像仓库，格式 <host>[:port]/<namespace>，未配置时按环境使用默认仓库
+                                   tags 默认使用 HTTPS，显式 http:// 仅支持匿名查询
   IMAGE_SOURCE                     deploy 时 local 构建、remote 拉取，缺省 remote
                                    rollback 时 local 复用本机镜像、remote 拉取
   GATEWAY_PUBLISHED_PORT           网关发布到宿主机的端口

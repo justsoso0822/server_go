@@ -6,7 +6,7 @@ import (
 )
 
 func (cfg deployment) build(ctx context.Context) error {
-	fmt.Printf("正在构建 %s 环境镜像，版本 %s\n", cfg.Env, cfg.Version)
+	fmt.Printf("正在构建 %s 环境镜像，版本 %s\n", cfg.Env, cfg.Options.Version)
 	if err := cfg.buildImage(ctx); err != nil {
 		return err
 	}
@@ -23,18 +23,17 @@ func (cfg deployment) push(ctx context.Context) error {
 			return err
 		}
 	}
-	if cfg.Version == "" {
+	if cfg.Options.Version == "" {
 		return cfg.pushLatestBuild(ctx, local)
 	}
-	local.Version = cfg.Version
-	return cfg.pushImage(ctx, local.image())
+	return cfg.pushImage(ctx, local.imageRef(cfg.Options.Version))
 }
 
 func (cfg deployment) deploy(ctx context.Context) error {
 	if err := cfg.release(ctx); err != nil {
 		return err
 	}
-	fmt.Printf("发布成功 %s %s，网关 http://localhost:%s\n", cfg.Env, cfg.Version, cfg.GatewayPublishedPort)
+	fmt.Printf("发布成功 %s %s，网关 http://localhost:%s\n", cfg.Env, cfg.Options.Version, cfg.Gateway.PublishedPort)
 	if ctx.Err() == nil {
 		cfg.cleanupOldImages(ctx)
 	}

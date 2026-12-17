@@ -21,7 +21,7 @@ func (cfg deployment) slotStatus(ctx context.Context, s slot) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return containerStatus(raw, appContainerName(cfg.AppName, s.Color), s.ID), nil
+	return containerStatus(raw, appContainerName(cfg.App.Name, s.Color), s.ID), nil
 }
 
 func (cfg deployment) exec(ctx context.Context, s slot, args ...string) (string, error) {
@@ -40,7 +40,7 @@ func (cfg deployment) request(ctx context.Context, s slot, path string, post boo
 }
 
 func (cfg deployment) waitForHealthy(ctx context.Context, s slot) error {
-	return poll(ctx, cfg.HealthTimeout, time.Second, func(ctx context.Context) error {
+	return poll(ctx, cfg.Release.HealthTimeout, time.Second, func(ctx context.Context) error {
 		if _, err := cfg.request(ctx, s, "/health/ready", false); err != nil {
 			return err
 		}
@@ -52,13 +52,11 @@ func (cfg deployment) waitForHealthy(ctx context.Context, s slot) error {
 		if err = json.Unmarshal([]byte(raw), &h); err != nil {
 			return err
 		}
-		if h.Color != s.Color || h.Version != s.Version || h.Environment != cfg.Env {
-			// 旧版镜像没有编译版本和 environment，只允许显式回滚按原标签使用。
-			if cfg.Rollback && h.Environment == "" && h.Color == s.Color && h.Version == s.Version {
-				fmt.Println("当前回滚镜像使用旧版健康接口，无法核实编译版本")
-				return nil
-			}
-			return fmt.Errorf("容器实际环境或编译版本不匹配，收到 %+v", h)
+		if !h.matches(s, cfg.Env, cfg.Options.Rollback) {
+			return fmt.Errorf("容器健康状态、颜色、环境或编译版本不匹配，收到 %+v", h)
+		}
+		if h.Environment == "" {
+			fmt.Println("当前回滚镜像使用旧版健康接口，无法核实编译版本")
 		}
 		return nil
 	})

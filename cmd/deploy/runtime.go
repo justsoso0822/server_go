@@ -15,13 +15,19 @@ type runtimeContext struct {
 func newRuntime(root string) runtimeContext {
 	return runtimeContext{root: root,
 		probeClient:    &http.Client{Timeout: 5 * time.Second},
-		registryClient: &http.Client{Timeout: 15 * time.Second},
+		registryClient: &http.Client{Timeout: 15 * time.Second, CheckRedirect: checkRegistryRedirect},
 	}
+}
+
+// executionOptions 仅在本次命令生效，版本可由参数、构建时间或本地记录确定。
+type executionOptions struct {
+	Version                 string
+	Rollback                bool
+	ForceGatewayReplacement bool
 }
 
 type deployment struct {
 	runtimeContext
 	deployConfig
-	// 回滚只允许复用已有镜像。
-	Rollback bool
+	Options executionOptions
 }

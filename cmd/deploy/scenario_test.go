@@ -36,13 +36,18 @@ func simulate(t *testing.T, run func(*scenario)) {
 	synctest.Test(t, func(t *testing.T) {
 		s := &scenario{t: t, slots: map[string]string{"blue": "2026-12-17-14-05-31"}, active: "blue", gateway: true,
 			hash: strings.Repeat("a", 64), priority: 101, faults: map[string]int{}, replies: map[string]string{}}
-		s.cfg = deployment{runtimeContext: newRuntime(t.TempDir()), deployConfig: deployConfig{
-			AppName: "demo", Env: "test", Version: "2026-12-17-14-05-32", ImageSource: "remote", Registry: "example.invalid",
-			FileVars: map[string]string{"APP_CONFIG_FILE": "config.test.yaml"}, AppPort: "7001",
-			GatewayPublishedPort: "12345", TraefikComposeFile: "traefik.yaml", EnvFile: ".env.test",
-			// 避免让超时与轮询定时器在同一虚拟时刻触发。
-			HealthTimeout: 3200 * time.Millisecond, CutoverTimeout: 3200 * time.Millisecond, CutoverConfirmations: 3, DrainTimeout: 3200 * time.Millisecond,
-		}}
+		s.cfg = deployment{
+			runtimeContext: newRuntime(t.TempDir()),
+			Options:        executionOptions{Version: "2026-12-17-14-05-32"},
+			deployConfig: deployConfig{
+				Env: "test", EnvFile: ".env.test",
+				App:     appConfig{Name: "demo", Port: "7001", ConfigFile: "config.test.yaml"},
+				Image:   imageConfig{Source: "remote", Registry: "example.invalid"},
+				Gateway: gatewayConfig{PublishedPort: "12345", ComposeFile: "traefik.yaml"},
+				// 避免让超时与轮询定时器在同一虚拟时刻触发。
+				Release: releaseConfig{HealthTimeout: 3200 * time.Millisecond, CutoverTimeout: 3200 * time.Millisecond, CutoverConfirmations: 3, DrainTimeout: 3200 * time.Millisecond},
+			},
+		}
 		s.cfg.executor = s
 		s.cfg.probeClient = &http.Client{Transport: s, Timeout: time.Second}
 		if err := os.MkdirAll(s.cfg.projectPath("manifest", "config"), 0700); err != nil {
@@ -99,7 +104,7 @@ func jsonValue(v any) string {
 }
 
 func (s *scenario) health(color string) string {
-	return jsonValue(healthResponse{Color: color, Version: s.slots[color], Environment: "test"})
+	return jsonValue(healthResponse{Status: "ok", Color: color, Version: s.slots[color], Environment: "test"})
 }
 
 func (s *scenario) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -122,6 +127,17 @@ func (s *scenario) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 func colorOf(name string) string { return strings.TrimPrefix(strings.TrimPrefix(name, "demo-"), "id-") }
+
+func (s *scenario) composeColor(call dockerCall) string {
+	s.t.Helper()
+	for _, entry := range call.env {
+		if color, ok := strings.CutPrefix(entry, "APP_COLOR="); ok && validColor(color) {
+			return color
+		}
+	}
+	s.t.Fatal("应用 Compose 命令缺少有效 APP_COLOR")
+	return ""
+}
 
 func (s *scenario) slotColor(id string) string {
 	s.t.Helper()
@@ -154,13 +170,21 @@ func (s *scenario) read(ctx context.Context, call dockerCall) (string, error) {
 	case "inspect":
 		c := colorOf(last)
 		if slices.Contains(a, "{{.State.Health.Status}}") {
-			if c != "gateway" {
-				c = s.slotColor(last)
-			}
-			return s.reply("status."+c, "healthy")
+			return s.reply("status."+s.slotColor(last), "healthy")
 		}
+		state := map[string]any{"Running": true}
 		labels := map[string]string{"com.docker.compose.project": "demo", "com.docker.compose.service": c}
 		if c == "gateway" {
+			if s.count("gateway.up") > 0 {
+				if err := s.record("inspect-after-up.gateway"); err != nil {
+					return "", err
+				}
+			}
+			health := s.replies["status.gateway"]
+			if health == "" {
+				health = "healthy"
+			}
+			state["Health"] = map[string]string{"Status": health}
 			labels["com.docker.compose.service"] = "traefik"
 			labels["com.docker.compose.config-hash"] = s.hash
 		} else {
@@ -175,16 +199,16 @@ func (s *scenario) read(ctx context.Context, call dockerCall) (string, error) {
 		}
 		env := []string{"APP_ENV=test", "APP_CONFIG_FILE=config.test.yaml", "APP_VERSION=" + s.slots[c], "APP_PORT=7001", "APP_COLOR=" + c}
 		return s.reply("inspect."+c, jsonValue(map[string]any{
-			"Id": "id-" + c, "Config": map[string]any{"Labels": labels, "Env": env}, "State": map[string]bool{"Running": true},
+			"Id": "id-" + c, "Config": map[string]any{"Labels": labels, "Env": env}, "State": state,
 		}))
 	case "compose":
 		if slices.Contains(a, "--hash") {
 			return s.reply("hash", "traefik "+strings.Repeat("a", 64))
 		}
-		c := call.color
+		c := s.composeColor(call)
 		svc := map[string]any{
 			"container_name": "demo-" + c, "image": s.cfg.image(),
-			"environment": map[string]string{"APP_ENV": "test", "APP_PORT": "7001", "APP_CONFIG_FILE": "config.test.yaml", "APP_VERSION": s.cfg.Version, "APP_COLOR": c},
+			"environment": map[string]string{"APP_NAME": "demo", "APP_ENV": "test", "APP_PORT": "7001", "APP_CONFIG_FILE": "config.test.yaml", "APP_VERSION": s.cfg.Options.Version, "APP_COLOR": c},
 			"labels":      map[string]string{"traefik.http.routers.demo-" + c + ".priority": strconv.Itoa(s.priority)},
 			"healthcheck": map[string]any{"test": []string{"CMD-SHELL", "test -f " + gateFile}},
 			"volumes":     []any{map[string]any{"type": "bind", "source": "config.test.yaml", "target": "/app/manifest/config/config.test.yaml", "read_only": true}},
@@ -229,8 +253,7 @@ func (s *scenario) write(ctx context.Context, call dockerCall) error {
 	case "rmi":
 		return s.record("rmi." + extractImageTag(a[1]))
 	case "compose":
-		c := call.color
-		if c == "" {
+		if a[len(a)-1] == "traefik" {
 			if err := s.record("gateway.up"); err != nil {
 				return err
 			}
@@ -238,6 +261,7 @@ func (s *scenario) write(ctx context.Context, call dockerCall) error {
 			s.gateway = true
 			return nil
 		}
+		c := s.composeColor(call)
 		switch {
 		case slices.Contains(a, "pull"):
 			return s.record("pull." + c)
@@ -252,7 +276,7 @@ func (s *scenario) write(ctx context.Context, call dockerCall) error {
 				s.t.Fatal("启动参数与预检不一致")
 			}
 			delete(s.replies, "inspect."+c)
-			s.slots[c] = s.cfg.Version
+			s.slots[c] = s.cfg.Options.Version
 			return nil
 		}
 	case "exec":
@@ -328,8 +352,8 @@ func TestReleasePaths(t *testing.T) {
 					s.priority = 100
 					target = "blue"
 				}
-				s.cfg.Rollback = tc.rollback
-				s.cfg.ImageSource = tc.source
+				s.cfg.Options.Rollback = tc.rollback
+				s.cfg.Image.Source = tc.source
 				s.expect(s.cfg.release(s.t.Context()), "", target)
 				if s.active != target || s.slots[target] != "2026-12-17-14-05-32" || (s.count("build") == 1) != (tc.source == "local" && !tc.rollback) || (s.count("pull."+target) == 1) != (tc.source == "remote") {
 					t.Fatal(s.events)
@@ -349,7 +373,7 @@ func TestReleaseFaultMatrix(t *testing.T) {
 	for _, tc := range []struct{ step, match, remain string }{
 		{"list", "list", "blue"}, {"inspect.blue", "inspect.blue", "blue"}, {"hash", "hash", "blue"},
 		{"inspect.gateway", "inspect.gateway", "blue"}, {"gateway.up", "gateway.up", "blue"},
-		{"status.gateway", "status.gateway", "blue"}, {"config.green", "config.green", "blue"},
+		{"inspect-after-up.gateway", "inspect-after-up.gateway", "blue"}, {"config.green", "config.green", "blue"},
 		{"pull.green", "pull.green", "blue"}, {"build", "build", "blue"}, {"up.green", "启动 green 失败", "blue"},
 		{"ready.green", "ready.green", "blue"}, {"health.green", "health.green", "blue"},
 		{"open.green", "已撤回", "blue"}, {"route.green", "已撤回", "blue"},
@@ -363,10 +387,10 @@ func TestReleaseFaultMatrix(t *testing.T) {
 				t := s.t
 				s.faults[tc.step] = -1
 				switch tc.step {
-				case "gateway.up":
+				case "gateway.up", "inspect-after-up.gateway":
 					s.gateway = false
 				case "build":
-					s.cfg.ImageSource = "local"
+					s.cfg.Image.Source = "local"
 				case "close.green", "route.blue", "reject.green", "remove.green":
 					s.faults["route.green"] = -1
 				}
@@ -389,8 +413,8 @@ func TestRouteConfirmationResets(t *testing.T) {
 	simulate(t, func(s *scenario) {
 		t := s.t
 		good := s.health("blue")
-		s.routes = []string{good, good, "503", good, "{", good, "{}", good, `{"color":"blue","version":"bad"}`, good, `{"color":"blue","version":"2026-12-17-14-05-31","environment":"production"}`, good, good, good}
-		s.cfg.CutoverTimeout = 10 * time.Second
+		s.routes = []string{good, good, "503", good, "{", good, "{}", good, `{"color":"blue","version":"bad"}`, good, `{"status":"ok","color":"blue","version":"2026-12-17-14-05-31","environment":"production"}`, good, strings.Replace(good, `"ok"`, `"unavailable"`, 1), good, good, good}
+		s.cfg.Release.CutoverTimeout = 10 * time.Second
 		n := len(s.routes)
 		if err := s.cfg.confirmGatewayRoute(s.t.Context(), slot{Color: "blue", Version: "2026-12-17-14-05-31"}); err != nil || s.count("route.blue") != n {
 			t.Fatalf("%v %v", err, s.events)

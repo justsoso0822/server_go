@@ -118,12 +118,12 @@ func (s *trafficStats) verify(t *testing.T, cfg deployment, elapsed time.Duratio
 		t.Errorf("业务请求异常，首个错误 %v", s.firstError)
 	}
 	// Redis 所有请求各出现一次，MySQL 主键覆盖 4、8、12 等全部写请求。
-	values := strings.Fields(dockerTest(t, "exec", cfg.AppName+"-cache", "redis-cli", "--raw", "HVALS", "seen"))
+	values := strings.Fields(dockerTest(t, "exec", cfg.App.Name+"-cache", "redis-cli", "--raw", "HVALS", "seen"))
 	if int64(len(values)) != n || slices.ContainsFunc(values, func(v string) bool { return v != "1" }) {
 		t.Errorf("Redis 请求去重校验失败，唯一 ID %d，期望 %d", len(values), n)
 	}
 	sql := fmt.Sprintf("SELECT COUNT(*),SUM(id<4 OR id>%d OR MOD(id,4)<>0 OR player<>1+MOD(id DIV 4,4)) FROM receipts", n)
-	result := dockerTest(t, "exec", cfg.AppName+"-db", "sh", "-c", `MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -N -B traffic -e "$1"`, "query", sql)
+	result := dockerTest(t, "exec", cfg.App.Name+"-db", "sh", "-c", `MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -N -B traffic -e "$1"`, "query", sql)
 	if result != fmt.Sprintf("%d\t0", n/4) {
 		t.Errorf("MySQL 实际结果 %q，期望 %d 笔写入且无错误记录", result, n/4)
 	}
@@ -153,16 +153,16 @@ func TestLiveDeployment(t *testing.T) {
 	}
 	cfg := fixtureDeployment(t)
 	ctx := t.Context()
-	base := "http://127.0.0.1:" + cfg.GatewayPublishedPort
+	base := "http://127.0.0.1:" + cfg.Gateway.PublishedPort
 	client := &http.Client{Transport: &http.Transport{MaxIdleConnsPerHost: 64}, Timeout: 4 * time.Second}
 	defer client.CloseIdleConnections()
 	gatewayID := func() string {
-		return dockerTest(t, "inspect", "--format", "{{.Id}} {{.State.StartedAt}}", gatewayContainerName(cfg.AppName))
+		return dockerTest(t, "inspect", "--format", "{{.Id}} {{.State.StartedAt}}", gatewayContainerName(cfg.App.Name))
 	}
 	initial := gatewayID()
 	release := func(version string) {
 		t.Helper()
-		cfg.Version = version
+		cfg.Options.Version = version
 		if err := cfg.release(ctx); err != nil {
 			t.Fatal(err)
 		}
@@ -171,6 +171,9 @@ func TestLiveDeployment(t *testing.T) {
 		}
 	}
 	release("2026-12-17-14-05-31")
+	if err := cfg.run(ctx, []string{"status"}); err != nil {
+		t.Fatal(err)
+	}
 	resp, err := client.Get(base + "/health/detail")
 	if err != nil {
 		t.Fatal(err)
@@ -185,14 +188,14 @@ func TestLiveDeployment(t *testing.T) {
 		t.Fatalf("网关健康详情响应异常 HTTP %d，详情 %+v，解析错误 %v", resp.StatusCode, detail, detailErr)
 	}
 
-	t.Logf("隔离项目 %s，并发客户端 %d，读写比例 3:1", cfg.AppName, workers)
+	t.Logf("隔离项目 %s，并发客户端 %d，读写比例 3:1", cfg.App.Name, workers)
 	var stats trafficStats
 	start := time.Now()
 	finish := stats.start(client, base, workers)
 	defer finish()
 	waitTraffic(t, &stats.blue, int64(workers))
 	// 先验证失败的部署不会误删原有实例。
-	cfg.Version = "missing"
+	cfg.Options.Version = "missing"
 	if err := cfg.release(ctx); err == nil || !strings.Contains(err.Error(), "启动 green 失败") {
 		t.Fatalf("缺失镜像时得到 %v", err)
 	}
@@ -207,7 +210,7 @@ func TestLiveDeployment(t *testing.T) {
 	if hold.StatusCode != 200 || hold.Header.Get("X-Slot") != "blue" {
 		t.Fatal("慢请求没有在蓝色实例挂起")
 	}
-	cfg.ForceGatewayReplacement = true
+	cfg.Options.ForceGatewayReplacement = true
 	release("2026-12-17-14-05-32")
 	body, err := io.ReadAll(hold.Body)
 	if err != nil || string(body) != "completed" {
@@ -218,7 +221,7 @@ func TestLiveDeployment(t *testing.T) {
 	waitTraffic(t, &stats.blue, stats.blue.Load()+int64(workers))
 
 	// 等新版已接到业务请求再取消；确认此时已经触发真实回切。
-	cfg.Version = "2026-12-17-14-05-32"
+	cfg.Options.Version = "2026-12-17-14-05-32"
 	cancelCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	before := stats.green.Load()
@@ -248,7 +251,7 @@ func TestLiveDeployment(t *testing.T) {
 	// 预期不可用的故障测试与无损切流统计分开，避免将主动制造的 503 当作业务失败。
 	for i, suffix := range []string{"cache", "db"} {
 		t.Run("依赖故障恢复-"+suffix, func(t *testing.T) {
-			name := cfg.AppName + "-" + suffix
+			name := cfg.App.Name + "-" + suffix
 			dockerTest(t, "pause", name)
 			paused := true
 			defer func() {
@@ -257,7 +260,7 @@ func TestLiveDeployment(t *testing.T) {
 				}
 			}()
 			if err := poll(t.Context(), 24*time.Second, 500*time.Millisecond, func(ctx context.Context) error {
-				out, _ := exec.CommandContext(ctx, "docker", "exec", cfg.AppName+"-blue", "wget", "-S", "-O-", "-T", "2", "http://127.0.0.1:7001/health/ready").CombinedOutput()
+				out, _ := exec.CommandContext(ctx, "docker", "exec", cfg.App.Name+"-blue", "wget", "-S", "-O-", "-T", "2", "http://127.0.0.1:7001/health/ready").CombinedOutput()
 				if !strings.Contains(string(out), "HTTP/1.1 503") {
 					return fmt.Errorf("未收到 503，实际 %s", out)
 				}
@@ -309,14 +312,14 @@ func TestLiveDeployment(t *testing.T) {
 	// 用不带路由标签的临时绿槽位模拟上次部署中断，旧蓝槽位必须始终可用。
 	for _, state := range []string{"created", "paused", "restarting"} {
 		t.Run("异常容器恢复-"+state, func(t *testing.T) {
-			name := cfg.AppName + "-green"
-			args := []string{"create", "--name", name, "--label", "com.docker.compose.project=" + cfg.AppName,
+			name := cfg.App.Name + "-green"
+			args := []string{"create", "--name", name, "--label", "com.docker.compose.project=" + cfg.App.Name,
 				"--label", "com.docker.compose.service=green", "-e", "APP_COLOR=green", "-e", "APP_ENV=test",
 				"-e", "APP_PORT=7001", "-e", "APP_CONFIG_FILE=config.test.yaml", "-e", "APP_VERSION=2026-12-17-14-05-32"}
 			if state == "restarting" {
-				args = append(args, "--restart=always", "--entrypoint", "sh", formatImageName(cfg.AppName, cfg.Registry, "2026-12-17-14-05-32"), "-c", "exit 1")
+				args = append(args, "--restart=always", "--entrypoint", "sh", formatImageName(cfg.App.Name, cfg.Image.Registry, "2026-12-17-14-05-32"), "-c", "exit 1")
 			} else {
-				args = append(args, "--entrypoint", "sleep", formatImageName(cfg.AppName, cfg.Registry, "2026-12-17-14-05-32"), "300")
+				args = append(args, "--entrypoint", "sleep", formatImageName(cfg.App.Name, cfg.Image.Registry, "2026-12-17-14-05-32"), "300")
 			}
 			id := dockerTest(t, args...)
 			defer func() {
@@ -330,18 +333,25 @@ func TestLiveDeployment(t *testing.T) {
 			if state == "paused" {
 				dockerTest(t, "pause", id)
 			}
-			if err := poll(t.Context(), 12*time.Second, 300*time.Millisecond, func(ctx context.Context) error {
-				if got := dockerTest(t, "inspect", "--format", "{{.State.Status}}", id); got != state {
-					return fmt.Errorf("状态 %s", got)
+			// 刚进入重启循环时会频繁短暂变为 running。等到退避间隔足以覆盖两次清理检查。
+			if err := poll(t.Context(), 45*time.Second, 300*time.Millisecond, func(ctx context.Context) error {
+				got := dockerTest(t, "inspect", "--format", "{{.State.Status}} {{.RestartCount}}", id)
+				var status string
+				var restarts int
+				if _, err := fmt.Sscan(got, &status, &restarts); err != nil {
+					return err
+				}
+				if status != state || (state == "restarting" && restarts < 8) {
+					return fmt.Errorf("状态 %s，已重启 %d 次", status, restarts)
 				}
 				return nil
 			}); err != nil {
 				t.Fatal(err)
 			}
-			if err := cfg.cleanupSlots(t.Context(), "blue", false, ""); err == nil || !strings.Contains(err.Error(), "discard=green") {
+			if err := cfg.run(t.Context(), []string{"cleanup", "test", "keep=blue"}); err == nil || !strings.Contains(err.Error(), "discard=green") {
 				t.Fatalf("缺少二次确认 %v", err)
 			}
-			if err := cfg.cleanupSlots(t.Context(), "blue", false, "green"); err != nil {
+			if err := cfg.run(t.Context(), []string{"cleanup", "test", "keep=blue", "discard=green"}); err != nil {
 				t.Fatal(err)
 			}
 			if dockerTest(t, "ps", "-a", "--filter", "id="+id, "--format", "{{.ID}}") != "" || gatewayID() != initial {

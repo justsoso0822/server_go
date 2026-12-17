@@ -127,8 +127,15 @@ func TestPollRetriesUntilConfirmed(t *testing.T) {
 }
 
 func TestComposeOverrides(t *testing.T) {
-	cfg := deployment{deployConfig: deployConfig{Env: "production", Version: "2026-12-17-14-05-31", AppName: "app", Registry: "example.net/test", FileVars: map[string]string{"APP_CONFIG_FILE": "config.production.yaml"}}}
-	env := composeEnv([]string{"APP_ENV=test", "app_image=wrong", "APP_CONFIG_FILE=config.test.yaml", "APP_VERSION=latest", "PATH=ok", "COMPOSE_REMOVE_ORPHANS=1"}, cfg.FileVars, cfg.composeValues(slot{}))
+	cfg := deployment{
+		Options: executionOptions{Version: "2026-12-17-14-05-31"},
+		deployConfig: deployConfig{
+			Env: "production", App: appConfig{Name: "app", ConfigFile: "config.production.yaml"},
+			Image:    imageConfig{Registry: "example.net/test"},
+			FileVars: map[string]string{"APP_CONFIG_FILE": "config.production.yaml"},
+		},
+	}
+	env := composeEnv([]string{"APP_ENV=test", "app_image=wrong", "APP_CONFIG_FILE=config.test.yaml", "APP_VERSION=latest", "PATH=ok", "COMPOSE_REMOVE_ORPHANS=1"}, cfg.FileVars, cfg.appValues(slot{Color: blue}))
 	for _, want := range []string{"APP_ENV=production", "APP_CONFIG_FILE=config.production.yaml", "APP_IMAGE=example.net/test/app:2026-12-17-14-05-31", "APP_VERSION=2026-12-17-14-05-31", "PATH=ok"} {
 		found := 0
 		key, _, _ := strings.Cut(want, "=")
@@ -164,12 +171,12 @@ func TestComposeRender(t *testing.T) {
 	}
 	for _, env := range []string{"local", "test", "production"} {
 		settings, _ := findEnvironment(env)
-		conf, err := rt.loadDeployConfig(settings)
+		conf, err := rt.loadDeployConfig(settings, false)
 		if err != nil {
 			t.Fatal(err)
 		}
 		cfg := deployment{runtimeContext: rt, deployConfig: conf}
-		cfg.Version = "2026-12-17-14-05-32"
+		cfg.Options.Version = "2026-12-17-14-05-32"
 
 		grace := "APP_STOP_GRACE_SECONDS=20"
 		if env == "production" {
@@ -203,15 +210,17 @@ func TestGatewayComposeRender(t *testing.T) {
 	for _, env := range []string{"local", "test", "production"} {
 		t.Run(env, func(t *testing.T) {
 			settings, _ := findEnvironment(env)
-			conf, err := rt.loadDeployConfig(settings)
+			conf, err := rt.loadGatewayConfig(settings)
 			if err != nil {
 				t.Fatal(err)
 			}
 			cfg := deployment{runtimeContext: rt, deployConfig: conf}
-			cfg.Version = "2026-12-17-14-05-30"
+			if _, ok := cfg.commonComposeValues()["APP_IMAGE"]; ok {
+				t.Fatal("网关渲染不应构造应用镜像")
+			}
 			var baseline map[string]string
 			for _, enabled := range []bool{false, true} {
-				cfg.DashboardEnabled = enabled
+				cfg.Gateway.DashboardEnabled = enabled
 				raw, err := cfg.read(t.Context(), cfg.gatewayCompose("config", "--format", "json"))
 				if err != nil {
 					t.Fatal(err)
@@ -231,8 +240,8 @@ func TestGatewayComposeRender(t *testing.T) {
 				}
 				svc := model.Services["traefik"]
 				if len(svc.Command) != 0 || svc.Environment["TRAEFIK_PING"] != "true" ||
-					svc.Environment["TRAEFIK_PROVIDERS_DOCKER_NETWORK"] != cfg.AppName+"-network" ||
-					svc.Environment["TRAEFIK_ENTRYPOINTS_WEB_ADDRESS"] != ":"+cfg.GatewayContainerPort {
+					svc.Environment["TRAEFIK_PROVIDERS_DOCKER_NETWORK"] != cfg.App.Name+"-network" ||
+					svc.Environment["TRAEFIK_ENTRYPOINTS_WEB_ADDRESS"] != ":"+cfg.Gateway.ContainerPort {
 					t.Fatalf("网关基础参数丢失 %+v", svc)
 				}
 				if !enabled {
@@ -261,7 +270,7 @@ func TestGatewayComposeRender(t *testing.T) {
 func TestDrainProbeFailureKeepsContainer(t *testing.T) {
 	// Docker 命令不可用时，应在排水阶段超时，禁止继续执行移除。
 	t.Setenv("PATH", t.TempDir())
-	cfg := deployment{runtimeContext: newRuntime(t.TempDir()), deployConfig: deployConfig{AppName: "test-drain", DrainTimeout: 20 * time.Millisecond}}
+	cfg := deployment{runtimeContext: newRuntime(t.TempDir()), deployConfig: deployConfig{App: appConfig{Name: "test-drain"}, Release: releaseConfig{DrainTimeout: 20 * time.Millisecond}}}
 	err := cfg.retire(t.Context(), slot{ID: "id-blue", Color: "blue", Port: "7001"})
 	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "保留容器") {
 		t.Fatal(err)

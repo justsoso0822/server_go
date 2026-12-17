@@ -64,9 +64,9 @@ func (rt runtimeContext) readBuildRecord(local deployConfig) (buildRecord, error
 	if !validVersion(record.Version) || !validImageID(record.ImageID) || record.BuiltAt.IsZero() {
 		return record, fmt.Errorf("本地构建记录 %s 字段无效，请重新构建或显式指定 version", path)
 	}
-	local.Version = record.Version
-	if record.Source != local.image() {
-		return record, fmt.Errorf("本地构建记录的镜像 %s 与当前 .env.local 的 %s 不符，请重新构建或显式指定 version", record.Source, local.image())
+	expected := local.imageRef(record.Version)
+	if record.Source != expected {
+		return record, fmt.Errorf("本地构建记录的镜像 %s 与当前 .env.local 的 %s 不符，请重新构建或显式指定 version", record.Source, expected)
 	}
 	return record, nil
 }
@@ -96,9 +96,9 @@ func (cfg deployment) buildAndRecord(ctx context.Context, args []string) error {
 	if !validImageID(id) {
 		return fmt.Errorf("构建成功但镜像 ID %q 无效，未更新构建记录", id)
 	}
-	if err := cfg.writeBuildRecord(buildRecord{Version: cfg.Version, Source: cfg.image(), ImageID: id, BuiltAt: time.Now()}); err != nil {
+	if err := cfg.writeBuildRecord(buildRecord{Version: cfg.Options.Version, Source: cfg.image(), ImageID: id, BuiltAt: time.Now()}); err != nil {
 		return fmt.Errorf("构建成功但保存本地构建记录失败: %w", err)
 	}
-	fmt.Printf("已记录本地构建 %s，可执行 push test 或 push production 复用此镜像\n", cfg.Version)
+	fmt.Printf("已记录本地构建 %s，可执行 push test 或 push production 复用此镜像\n", cfg.Options.Version)
 	return nil
 }

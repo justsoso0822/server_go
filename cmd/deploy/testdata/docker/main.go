@@ -32,6 +32,7 @@ func main() {
 		panic(err)
 	}
 	if prefix := os.Getenv("HC_TEST_FAIL"); prefix != "" && strings.Contains(line, prefix) {
+		fmt.Fprintln(os.Stderr, os.Getenv("HC_TEST_STDERR"))
 		os.Exit(7)
 	}
 	if os.Args[1] == "build" && os.Args[len(os.Args)-1] != "." {

@@ -22,7 +22,7 @@ func (cfg deployment) abnormalSlotError(s slot) error {
 	return fmt.Errorf("%s 状态为 %s。如另一实例已就绪，核实后可执行 cleanup %s keep=%s discard=%s。该操作跳过异常实例排水，可能丢失在途请求", s.Color, s.Abnormal, cfg.Env, oppositeColor(s.Color), s.Color)
 }
 
-// 读取正在运行的实例。旧版共用路由没有优先级，按默认规则长度处理。
+// 旧版共用路由没有优先级标签，Priority 记为 0。
 type slot struct {
 	Color, Version, Port string
 	Priority             int
@@ -43,15 +43,24 @@ func (cfg deployment) runningSlots(ctx context.Context) ([]slot, error) {
 		}
 		result = append(result, s)
 	}
-	// 仅剩一个异常实例时仍可发布到另一侧，不能为了腾出槽位先删除唯一实例。
 	if len(result) == 2 {
-		for _, s := range result {
-			if s.Abnormal != "" {
-				return nil, cfg.abnormalSlotError(s)
-			}
+		if err := cfg.slotIssue(result); err != nil {
+			return nil, err
 		}
 	}
 	return result, nil
+}
+
+func (cfg deployment) slotIssue(slots []slot) error {
+	if len(slots) == 2 && slots[0].Abnormal != "" && slots[1].Abnormal != "" {
+		return fmt.Errorf("蓝绿实例均处于异常状态（%s=%s，%s=%s），请先恢复其中一侧后再发布或清理", slots[0].Color, slots[0].Abnormal, slots[1].Color, slots[1].Abnormal)
+	}
+	for _, s := range slots {
+		if s.Abnormal != "" {
+			return cfg.abnormalSlotError(s)
+		}
+	}
+	return nil
 }
 
 func (cfg deployment) inspectSlots(ctx context.Context) ([]slot, error) {
@@ -61,7 +70,7 @@ func (cfg deployment) inspectSlots(ctx context.Context) ([]slot, error) {
 		return nil, err
 	}
 	for _, color := range []string{blue, green} {
-		name := appContainerName(cfg.AppName, color)
+		name := appContainerName(cfg.App.Name, color)
 		if !hasLine(names, name) {
 			continue
 		}
@@ -77,16 +86,16 @@ func (cfg deployment) inspectSlots(ctx context.Context) ([]slot, error) {
 }
 
 func (cfg deployment) validateSlotIdentity(color string, labels, vars map[string]string) error {
-	owned := labels["com.docker.compose.project"] == cfg.AppName && labels["com.docker.compose.service"] == color
-	matches := vars["APP_ENV"] == cfg.Env && vars["APP_COLOR"] == color && vars["APP_CONFIG_FILE"] == cfg.FileVars["APP_CONFIG_FILE"]
+	owned := labels["com.docker.compose.project"] == cfg.App.Name && labels["com.docker.compose.service"] == color
+	matches := vars["APP_ENV"] == cfg.Env && vars["APP_COLOR"] == color && vars["APP_CONFIG_FILE"] == cfg.App.ConfigFile
 	if !owned || !matches || vars["APP_PORT"] == "" || vars["APP_VERSION"] == "" {
-		return fmt.Errorf("已有容器 %s 与目标环境 %s 不一致，已停止发布", appContainerName(cfg.AppName, color), cfg.Env)
+		return fmt.Errorf("已有容器 %s 与目标环境 %s 不一致，已停止发布", appContainerName(cfg.App.Name, color), cfg.Env)
 	}
 	return nil
 }
 
 func (cfg deployment) inspectSlot(ctx context.Context, color string) (slot, error) {
-	name := appContainerName(cfg.AppName, color)
+	name := appContainerName(cfg.App.Name, color)
 	raw, err := cfg.output(ctx, "inspect", "--format", "{{json .}}", name)
 	if err != nil {
 		return slot{}, err

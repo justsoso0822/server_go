@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -11,9 +12,8 @@ import (
 )
 
 type dockerCall struct {
-	args  []string
-	env   []string
-	color string
+	args []string
+	env  []string
 }
 
 type dockerExecutor interface {
@@ -46,7 +46,7 @@ type dockerCLI struct{ root string }
 
 func (d dockerCLI) command(ctx context.Context, call dockerCall) (*exec.Cmd, error) {
 	if !filepath.IsAbs(d.root) {
-		return nil, fmt.Errorf("Docker 工作目录必须为绝对路径")
+		return nil, fmt.Errorf("执行 Docker 命令的工作目录必须为绝对路径")
 	}
 	cmd := exec.CommandContext(ctx, "docker", call.args...)
 	cmd.Dir, cmd.Env = d.root, call.env
@@ -78,6 +78,17 @@ func (d dockerCLI) read(ctx context.Context, call dockerCall) (string, error) {
 		return "", ctx.Err()
 	}
 	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			stderr := []rune(strings.TrimSpace(string(exitErr.Stderr)))
+			const maxStderrRunes = 4096
+			if len(stderr) > maxStderrRunes {
+				stderr = append(stderr[:maxStderrRunes], []rune("…（stderr 已截断）")...)
+			}
+			if len(stderr) > 0 {
+				return "", fmt.Errorf("docker %s: %w，stderr: %s", strings.Join(call.args, " "), err, string(stderr))
+			}
+		}
 		return "", fmt.Errorf("docker %s: %w", strings.Join(call.args, " "), err)
 	}
 	return strings.TrimSpace(string(out)), nil

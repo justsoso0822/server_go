@@ -10,14 +10,14 @@ import (
 func (cfg deployment) status(ctx context.Context, env environment) error {
 	var err error
 	if env.name == "" {
-		cfg.AppName, err = cfg.getAppName()
+		cfg.App.Name, err = cfg.getAppName()
 		if err != nil {
 			return err
 		}
 		env = cfg.runningEnvironment(ctx)
 	}
 	if env.name != "" {
-		cfg.deployConfig, err = cfg.loadDeployConfig(env)
+		cfg.deployConfig, err = cfg.loadGatewayConfig(env)
 		if err != nil {
 			return err
 		}
@@ -28,7 +28,7 @@ func (cfg deployment) status(ctx context.Context, env environment) error {
 // 未指定环境时只使用正在运行的容器中能匹配本地配置的 APP_ENV。
 func (cfg deployment) runningEnvironment(ctx context.Context) environment {
 	for _, color := range []string{blue, green} {
-		name := appContainerName(cfg.AppName, color)
+		name := appContainerName(cfg.App.Name, color)
 		raw, err := cfg.output(ctx, "inspect", "--format", "{{if .State.Running}}{{range .Config.Env}}{{println .}}{{end}}{{end}}", name)
 		if err != nil {
 			continue
@@ -47,11 +47,11 @@ func (cfg deployment) runningEnvironment(ctx context.Context) environment {
 func (cfg deployment) showStatus(ctx context.Context) error {
 	var issues []error
 	if cfg.Env == "" {
-		fmt.Printf("应用 %s，无法识别运行环境，跳过网关探测。请指定 status local、test 或 production\n", cfg.AppName)
+		fmt.Printf("应用 %s，无法识别运行环境，跳过网关探测。请指定 status local、test 或 production\n", cfg.App.Name)
 	} else {
-		fmt.Printf("应用 %s，网关端口 %s\n", cfg.AppName, cfg.GatewayPublishedPort)
+		fmt.Printf("应用 %s，网关端口 %s\n", cfg.App.Name, cfg.Gateway.PublishedPort)
 	}
-	filter := "name=" + cfg.AppName
+	filter := "name=" + cfg.App.Name
 	for _, args := range [][]string{
 		{"ps", "--filter", filter, "--format", "table {{.Names}}\\t{{.Image}}\\t{{.Status}}\\t{{.Ports}}"},
 		{"network", "ls", "--filter", filter},
@@ -71,9 +71,9 @@ func (cfg deployment) showStatus(ctx context.Context) error {
 	} else {
 		for _, s := range slots {
 			fmt.Printf("%s 版本 %s，路由优先级 %d\n", s.Color, s.Version, s.Priority)
-			if s.Abnormal != "" {
-				fmt.Println(cfg.abnormalSlotError(s))
-			}
+		}
+		if err := cfg.slotIssue(slots); err != nil {
+			fmt.Println(err)
 		}
 	}
 	g, err := cfg.gatewayState(ctx)
@@ -85,6 +85,8 @@ func (cfg deployment) showStatus(ctx context.Context) error {
 		issues = append(issues, err)
 	} else if _, err := g.action(want, false); err != nil {
 		fmt.Println("下次部署将被拦截", err)
+	} else if !g.running {
+		fmt.Println("网关配置一致，但当前未运行，下次部署将启动网关")
 	} else {
 		fmt.Println("网关配置一致")
 	}
@@ -93,5 +95,8 @@ func (cfg deployment) showStatus(ctx context.Context) error {
 		return errors.Join(append(issues, fmt.Errorf("网关探测失败, %w", err))...)
 	}
 	fmt.Printf("当前网关路由 %s，版本 %s\n", route.Color, route.Version)
+	if !route.healthy() {
+		issues = append(issues, fmt.Errorf("网关 /health 返回异常状态 %q", route.Status))
+	}
 	return errors.Join(issues...)
 }

@@ -58,9 +58,9 @@ func (cfg deployment) gate(ctx context.Context, s slot, open bool) error {
 
 func (cfg deployment) confirmGatewayRoute(ctx context.Context, s slot) error {
 	count := 0
-	return poll(ctx, cfg.CutoverTimeout, gatewayPollInterval, func(ctx context.Context) error {
+	return poll(ctx, cfg.Release.CutoverTimeout, gatewayPollInterval, func(ctx context.Context) error {
 		h, err := cfg.probeGatewayRoute(ctx)
-		if err != nil || h.Color != s.Color || h.Version != s.Version || (h.Environment != "" && h.Environment != cfg.Env) {
+		if err != nil || !h.matches(s, cfg.Env, true) {
 			count = 0
 			if err != nil {
 				return err
@@ -68,8 +68,8 @@ func (cfg deployment) confirmGatewayRoute(ctx context.Context, s slot) error {
 			return fmt.Errorf("网关期望 %s %s，收到 %+v", s.Color, s.Version, h)
 		}
 		count++
-		if count < cfg.CutoverConfirmations {
-			return fmt.Errorf("网关确认 %d/%d", count, cfg.CutoverConfirmations)
+		if count < cfg.Release.CutoverConfirmations {
+			return fmt.Errorf("网关确认 %d/%d", count, cfg.Release.CutoverConfirmations)
 		}
 		return nil
 	})

@@ -33,6 +33,26 @@ func useDockerStub(t *testing.T) string {
 	return bin
 }
 
+func TestDockerReadIncludesStderr(t *testing.T) {
+	useDockerStub(t)
+	t.Setenv("HC_TEST_FAIL", "inspect failure")
+	t.Setenv("HC_TEST_STDERR", "no such container: demo")
+	docker := dockerCLI{root: t.TempDir()}
+	_, err := docker.read(t.Context(), dockerCall{args: []string{"inspect", "failure"}})
+	if err == nil || !strings.Contains(err.Error(), "no such container: demo") {
+		t.Fatalf("错误缺少 Docker stderr: %v", err)
+	}
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 7 {
+		t.Fatalf("错误链未保留退出状态: %v", err)
+	}
+	t.Setenv("HC_TEST_STDERR", strings.Repeat("错", 4100)+"尾部")
+	_, err = docker.read(t.Context(), dockerCall{args: []string{"inspect", "failure"}})
+	if err == nil || !strings.Contains(err.Error(), "已截断") || strings.Contains(err.Error(), "尾部") || strings.Count(err.Error(), "错") != 4096 {
+		t.Fatal("长错误信息未按字符截断")
+	}
+}
+
 const cliEnv = "APP_ENV=local\nAPP_NAME=demo\nAPP_CONFIG_FILE=config.local.yaml\nIMAGE_REGISTRY=example.invalid/demo\nIMAGE_SOURCE=local\nGATEWAY_PUBLISHED_PORT=12345\n"
 
 func cliFixture(t *testing.T) (runtimeContext, *scenario) {
@@ -175,7 +195,7 @@ func checkAutomaticBuild(t *testing.T, rt runtimeContext, line, before, after, r
 	if !strings.Contains(line, "-t "+ref+version) {
 		t.Fatalf("编译版本和镜像标签不一致 %s", line)
 	}
-	record, err := rt.readBuildRecord(deployConfig{AppName: "demo", Registry: "example.invalid/demo"})
+	record, err := rt.readBuildRecord(deployConfig{App: appConfig{Name: "demo"}, Image: imageConfig{Registry: "example.invalid/demo"}})
 	if err != nil || record.Version != version || record.ImageID != id {
 		t.Fatalf("自动构建记录与构建结果不一致 %+v %v", record, err)
 	}
@@ -193,7 +213,8 @@ func TestCLIConfigIsolation(t *testing.T) {
 		t.Setenv("HC_TEST_HELPER_STARTED", marker)
 		t.Setenv("DOCKER_CONFIG", dir)
 		t.Setenv("IMAGE_REGISTRY_USERNAME", "")
-		if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(`{"credsStore":"fixture"}`), 0600); err != nil {
+		const config = `{"credsStore":"missing","credHelpers":{"registry.invalid":"fixture"},"auths":{"registry.invalid":{"username":"stale"}}}`
+		if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(config), 0600); err != nil {
 			t.Fatal(err)
 		}
 		ctx, cancel := context.WithCancel(t.Context())
@@ -256,6 +277,12 @@ func TestCLIConfigIsolation(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+		if err := os.WriteFile(rt.projectPath(".env.local"), []byte(cliEnv+"APP_PORT=bad\nIMAGE_SOURCE=bad\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := rt.run(t.Context(), []string{"build", "local"}); err == nil || !strings.Contains(err.Error(), "APP_PORT") {
+			t.Fatalf("构建未校验应用端口，%v", err)
+		}
 		for _, target := range []string{"local", "test", "production"} {
 			for _, explicit := range []bool{false, true} {
 				args := []string{"push", target}
@@ -267,9 +294,27 @@ func TestCLIConfigIsolation(t *testing.T) {
 				}
 			}
 			settings, _ := findEnvironment(target)
-			if _, err := rt.loadDeployConfig(settings); err == nil {
+			if _, err := rt.loadDeployConfig(settings, false); err == nil {
 				t.Fatalf("%s 的部署配置错误未被识别", target)
 			}
+		}
+	})
+	t.Run("查询和恢复不依赖镜像或新实例配置", func(t *testing.T) {
+		rt, gateway := cliFixture(t)
+		path := rt.projectPath(".env.local")
+		content := cliEnv + "IMAGE_REGISTRY=bad host\nIMAGE_SOURCE=bad\nAPP_PORT=bad\nDEPLOY_HEALTH_TIMEOUT_SECONDS=bad\nDEPLOY_KEEP_IMAGES=bad\n"
+		if err := os.WriteFile(path, []byte(content+"DEPLOY_DRAIN_TIMEOUT_SECONDS=bad\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := rt.run(t.Context(), []string{"status", "local"}); err != nil || gateway.count("route.blue") != 1 {
+			t.Fatalf("未完成状态探测，%v", err)
+		}
+		if err := os.WriteFile(path, []byte(content+"GATEWAY_CONTAINER_PORT=bad\nTRAEFIK_DASHBOARD_ENABLED=bad\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		// 替身返回空容器列表，必须进入实例检查并安全拒绝清理。
+		if err := rt.run(t.Context(), []string{"cleanup", "local", "keep=blue"}); err == nil || !strings.Contains(err.Error(), "清理要求蓝绿两个实例均存在") {
+			t.Fatalf("未按实际实例状态拦截清理，%v", err)
 		}
 	})
 	t.Run("远程镜像部署缺少版本", func(t *testing.T) {

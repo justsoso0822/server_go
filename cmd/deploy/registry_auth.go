@@ -70,6 +70,17 @@ func dockerLoginCredentials(ctx context.Context, host string) (registryCredentia
 		return registryCredentials{}, nil
 	}
 
+	// 配置了凭证助手时，旧 auths 可能仍有已失效的账号。仓库专用助手优先于全局助手。
+	helper := config.CredsStore
+	for key, value := range config.CredHelpers {
+		if value != "" && sameRegistryHost(key, host) {
+			helper = value
+			break
+		}
+	}
+	if helper != "" {
+		return dockerCredentialHelper(ctx, helper, host)
+	}
 	for key, entry := range config.Auths {
 		if !sameRegistryHost(key, host) {
 			continue
@@ -82,20 +93,7 @@ func dockerLoginCredentials(ctx context.Context, host string) (registryCredentia
 		}
 	}
 
-	helper := ""
-	for key, value := range config.CredHelpers {
-		if sameRegistryHost(key, host) {
-			helper = value
-			break
-		}
-	}
-	if helper == "" {
-		helper = config.CredsStore
-	}
-	if helper == "" {
-		return registryCredentials{}, nil
-	}
-	return dockerCredentialHelper(ctx, helper, host)
+	return registryCredentials{}, nil
 }
 
 // 比较 docker config 中的仓库键与目标 host，兼容带协议前缀和末尾斜杠的写法。

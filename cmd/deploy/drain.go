@@ -45,7 +45,8 @@ func (cfg deployment) retire(ctx context.Context, s slot) error {
 	}
 	fmt.Printf("等待 %s 排空请求\n", s.Color)
 	absent := false
-	err := poll(ctx, cfg.DrainTimeout, time.Second, func(ctx context.Context) error {
+	stopped := false
+	err := poll(ctx, cfg.Release.DrainTimeout, time.Second, func(ctx context.Context) error {
 		_, err := cfg.request(ctx, s, "/internal/control/reject-new-requests", true)
 		var d drainDetail
 		if err == nil {
@@ -53,7 +54,7 @@ func (cfg deployment) retire(ctx context.Context, s slot) error {
 		}
 		if err != nil {
 			// exec 出错时使用独立的 Docker 状态查询，仅明确退出或不存在才能跳过排水。
-			name := appContainerName(cfg.AppName, s.Color)
+			name := appContainerName(cfg.App.Name, s.Color)
 			status, inspectErr := cfg.slotStatus(ctx, s)
 			if inspectErr != nil {
 				return errors.Join(err, inspectErr)
@@ -64,6 +65,7 @@ func (cfg deployment) retire(ctx context.Context, s slot) error {
 				absent = true
 				return nil
 			case "exited", "dead":
+				stopped = true
 				return nil
 			default:
 				return fmt.Errorf("%s 状态 %s，探测失败: %w", name, status, err)
@@ -79,6 +81,9 @@ func (cfg deployment) retire(ctx context.Context, s slot) error {
 	}
 	if absent {
 		return nil
+	}
+	if stopped {
+		return cfg.command(ctx, "rm", s.ID)
 	}
 	return cfg.remove(ctx, s)
 }

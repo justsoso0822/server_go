@@ -15,13 +15,17 @@ func (cfg deployment) listTags(ctx context.Context) error {
 	const queryTimeout = time.Minute
 	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
-	host, repository := splitImageRepository(cfg.Registry, cfg.AppName)
-	fmt.Printf("环境 %s，镜像仓库 %s/%s\n", cfg.Env, cfg.Registry, cfg.AppName)
-	creds, err := resolveRegistryCredentials(ctx, cfg.FileVars, host)
-	if err != nil {
-		return err
+	host, repository := splitImageRepository(cfg.Image.Registry, cfg.App.Name)
+	fmt.Printf("环境 %s，镜像仓库 %s/%s\n", cfg.Env, cfg.Image.Registry, cfg.App.Name)
+	var creds registryCredentials
+	if cfg.Image.RegistryScheme == "https" {
+		var err error
+		creds, err = resolveRegistryCredentials(ctx, cfg.FileVars, host)
+		if err != nil {
+			return err
+		}
 	}
-	tags, err := cfg.fetchRegistryTags(ctx, host, repository, creds)
+	tags, err := cfg.fetchRegistryTags(ctx, cfg.Image.RegistryScheme, host, repository, creds)
 	if err != nil {
 		return err
 	}

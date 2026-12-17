@@ -13,8 +13,12 @@ import (
 
 func isolatedBuildRecord(t *testing.T) (deployment, buildRecord) {
 	t.Helper()
-	local := deployment{runtimeContext: newRuntime(t.TempDir()), deployConfig: deployConfig{Env: "local", AppName: "demo", Registry: "example.invalid/local", Version: "2026-12-17-14-05-30"}}
-	return local, buildRecord{Version: local.Version, Source: local.image(), ImageID: "sha256:" + strings.Repeat("a", 64), BuiltAt: time.Now().UTC()}
+	local := deployment{
+		runtimeContext: newRuntime(t.TempDir()),
+		Options:        executionOptions{Version: "2026-12-17-14-05-30"},
+		deployConfig:   deployConfig{Env: "local", App: appConfig{Name: "demo"}, Image: imageConfig{Registry: "example.invalid/local"}},
+	}
+	return local, buildRecord{Version: local.Options.Version, Source: local.image(), ImageID: "sha256:" + strings.Repeat("a", 64), BuiltAt: time.Now().UTC()}
 }
 
 func TestReadBuildRecord(t *testing.T) {
@@ -120,7 +124,7 @@ func TestBuildRecordsSuccessfulResultOnly(t *testing.T) {
 				t.Fatal(err)
 			}
 			docker := &buildRecordDocker{id: tc.id, skipIID: tc.skipIID}
-			local.Version = "2026-12-17-14-05-32"
+			local.Options.Version = "2026-12-17-14-05-32"
 			cfg := local
 			cfg.executor = docker
 			ctx := t.Context()
@@ -189,7 +193,7 @@ func TestBuildRecordWriteFaults(t *testing.T) {
 			t.Fatal(err)
 		}
 		other := local
-		other.Env, other.Version = "test", "v-other"
+		other.Env, other.Options.Version = "test", "v-other"
 		other.executor = &pushDocker{}
 		if err := other.buildImage(t.Context()); err != nil {
 			t.Fatal(err)
@@ -269,7 +273,7 @@ func TestPushKeepsSelectedBuild(t *testing.T) {
 	}
 	next := record
 	next.Version, next.ImageID = "2026-12-17-15-00-00", "sha256:"+strings.Repeat("b", 64)
-	next.Source = formatImageName(local.AppName, local.Registry, next.Version)
+	next.Source = formatImageName(local.App.Name, local.Image.Registry, next.Version)
 	docker := &pushDocker{images: map[string]string{record.ImageID: record.ImageID}}
 	cfg := local
 	cfg.executor = replacedRecordDocker{docker, next, local.runtimeContext}

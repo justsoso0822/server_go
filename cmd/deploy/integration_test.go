@@ -118,18 +118,33 @@ logger:
 	if err := os.Chmod(fixtureConfig, 0644); err != nil {
 		t.Fatal(err)
 	}
-	env := filepath.Join(dir, ".env.test")
-	write(env, "APP_ENV=test\nAPP_CONFIG_FILE=config.test.yaml\nAPP_NAME="+name+"\nGATEWAY_PUBLISHED_PORT="+port+"\n")
-	vars, err := loadEnv(env)
+	// 和实际回滚一样解析临时环境文件，显式固定隔离所需的路径、端口和镜像仓库。
+	write(filepath.Join(dir, ".env.test"), fmt.Sprintf(`APP_ENV=test
+APP_CONFIG_FILE=config.test.yaml
+APP_NAME=%s
+APP_PORT=7001
+COMPOSE_DIR=manifest/docker/compose
+IMAGE_REGISTRY=local.invalid
+IMAGE_SOURCE=local
+GATEWAY_PUBLISHED_PORT=%s
+GATEWAY_CONTAINER_PORT=7001
+TRAEFIK_COMPOSE_FILE=manifest/docker/compose/traefik.yaml
+TRAEFIK_DASHBOARD_ENABLED=false
+DEPLOY_HEALTH_TIMEOUT_SECONDS=40
+DEPLOY_DRAIN_TIMEOUT_SECONDS=15
+DEPLOY_CUTOVER_TIMEOUT_SECONDS=25
+DEPLOY_CUTOVER_CONFIRMATIONS=9
+DEPLOY_KEEP_IMAGES=10
+`, name, port))
+	settings, ok := findEnvironment("test")
+	if !ok {
+		t.Fatal("缺少测试环境定义")
+	}
+	cfg := deployment{runtimeContext: newRuntime(dir), Options: executionOptions{Rollback: true, Version: "2026-12-17-14-05-31"}}
+	cfg.deployConfig, err = cfg.loadDeployConfig(settings, cfg.Options.Rollback)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := deployment{runtimeContext: newRuntime(dir), Rollback: true, deployConfig: deployConfig{
-		Env: "test", EnvFile: env, AppName: name, AppPort: "7001", GatewayContainerPort: "7001", GatewayPublishedPort: port,
-		ImageSource: "local", Registry: "local.invalid", Version: "2026-12-17-14-05-31", ComposeDir: compose,
-		TraefikComposeFile: filepath.Join(compose, "traefik.yaml"), FileVars: vars, StopGraceSeconds: 20,
-		HealthTimeout: 40 * time.Second, DrainTimeout: 15 * time.Second, CutoverTimeout: 25 * time.Second, CutoverConfirmations: 9,
-	}}
 
 	// 清理只使用本次生成的名称和标签，不按通配符或现有 Compose 项目批量删除。
 	t.Cleanup(func() {
@@ -146,7 +161,7 @@ logger:
 		}
 		clean("network", "rm", name+"-network")
 		for _, v := range []string{"2026-12-17-14-05-31", "2026-12-17-14-05-32"} {
-			clean("image", "rm", formatImageName(name, cfg.Registry, v))
+			clean("image", "rm", formatImageName(name, cfg.Image.Registry, v))
 		}
 	})
 	ctx := t.Context()
@@ -166,7 +181,7 @@ logger:
 		if out, err := build.CombinedOutput(); err != nil {
 			t.Fatalf("编译测试应用 %v %s", err, out)
 		}
-		image := formatImageName(name, cfg.Registry, v)
+		image := formatImageName(name, cfg.Image.Registry, v)
 		dockerTest(t, "build", "-q", "-t", image, buildDir)
 	}
 	if err := poll(ctx, 50*time.Second, time.Second, func(ctx context.Context) error {

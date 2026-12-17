@@ -16,8 +16,9 @@ func TestReleaseInvalidResponses(t *testing.T) {
 		{"Compose 解析失败", "config.green", "{", "unexpected"},
 		{"Compose 配置不符", "config.green", "{}", "不符合"},
 		{"健康响应损坏", "health.green", "{", "unexpected"},
-		{"编译版本不符", "health.green", `{"environment":"test","color":"green","version":"wrong"}`, "不匹配"},
-		{"环境错配", "health.green", `{"environment":"production","color":"green","version":"2026-12-17-14-05-32"}`, "不匹配"},
+		{"编译版本不符", "health.green", `{"status":"ok","environment":"test","color":"green","version":"wrong"}`, "不匹配"},
+		{"环境错配", "health.green", `{"status":"ok","environment":"production","color":"green","version":"2026-12-17-14-05-32"}`, "不匹配"},
+		{"健康状态异常", "health.green", `{"status":"unavailable","environment":"test","color":"green","version":"2026-12-17-14-05-32"}`, "不匹配"},
 		{"旧镜像禁止普通发布", "health.green", `{"color":"green","version":"2026-12-17-14-05-32"}`, "不匹配"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -33,10 +34,13 @@ func TestReleaseInvalidResponses(t *testing.T) {
 }
 
 func TestReleaseRetriesAndRecovery(t *testing.T) {
-	for _, step := range []string{"ready.green", "health.green", "route.green", "status.gateway", "reject.blue", "detail.blue"} {
+	for _, step := range []string{"ready.green", "health.green", "route.green", "inspect-after-up.gateway", "reject.blue", "detail.blue"} {
 		t.Run("短暂错误-"+step, func(t *testing.T) {
 			simulate(t, func(s *scenario) {
 				s.faults[step] = 1
+				if step == "inspect-after-up.gateway" {
+					s.gateway = false
+				}
 				s.expect(s.cfg.release(s.t.Context()), "", "green")
 				if s.count(step) < 2 {
 					s.t.Fatalf("%s 未重试", step)
@@ -46,7 +50,7 @@ func TestReleaseRetriesAndRecovery(t *testing.T) {
 	}
 	t.Run("允许显式回退旧镜像", func(t *testing.T) {
 		simulate(t, func(s *scenario) {
-			s.cfg.Rollback = true
+			s.cfg.Options.Rollback = true
 			s.replies["health.green"] = `{"color":"green","version":"2026-12-17-14-05-32"}`
 			s.expect(s.cfg.release(s.t.Context()), "", "green")
 		})
@@ -63,7 +67,7 @@ func TestReleaseRetriesAndRecovery(t *testing.T) {
 		t.Run("网关变化", func(t *testing.T) {
 			simulate(t, func(s *scenario) {
 				s.hash = "outdated"
-				s.cfg.ForceGatewayReplacement = force
+				s.cfg.Options.ForceGatewayReplacement = force
 				err := s.cfg.release(s.t.Context())
 				if force {
 					s.expect(err, "", "green")
@@ -132,11 +136,14 @@ func TestDrainFaults(t *testing.T) {
 					s.t.Fatalf("排水结果不符 %v", err)
 				}
 				if !tc.success {
-					if time.Since(started) < s.cfg.DrainTimeout || s.count("stop.blue")+s.count("remove.blue") != 0 {
+					if time.Since(started) < s.cfg.Release.DrainTimeout || s.count("stop.blue")+s.count("remove.blue") != 0 {
 						s.t.Fatal(s.events)
 					}
 				} else if (tc.state != "") != (s.count("remove.blue") == 1) {
 					s.t.Fatal(s.events)
+				}
+				if (tc.state == "exited" || tc.state == "dead") && s.count("stop.blue") != 0 {
+					s.t.Fatalf("已停止容器不应再次 stop: %v", s.events)
 				}
 			})
 		})
@@ -176,7 +183,7 @@ func TestCleanupPaths(t *testing.T) {
 
 func TestCleanupImagesProtectsRollback(t *testing.T) {
 	simulate(t, func(s *scenario) {
-		s.cfg.KeepImages = 1
+		s.cfg.Release.KeepImages = 1
 		s.replies["images"] = strings.Join([]string{
 			"example.invalid/demo:2026-12-17-14-05-31|2025-01-01T00:00:00Z",
 			"example.invalid/demo:2026-12-17-14-05-32|2024-01-01T00:00:00Z",

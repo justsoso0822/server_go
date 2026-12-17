@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"strings"
@@ -13,19 +14,36 @@ import (
 // 查询仓库时每页读取的标签数。
 const registryTagsPageSize = 1000
 
+func checkRegistryRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return fmt.Errorf("仓库重定向次数过多")
+	}
+	if via[len(via)-1].URL.Scheme == "https" && req.URL.Scheme != "https" {
+		return fmt.Errorf("拒绝将 HTTPS 仓库请求重定向至明文地址")
+	}
+	return nil
+}
+
 // 通过 Docker Registry V2 API 拉取仓库的全部 tag。
 // 首次请求返回 401 时按 WWW-Authenticate 挑战获取 Bearer token 后重试；
 // 公开仓库可匿名访问，私有仓库需要 docker login 凭证或 IMAGE_REGISTRY_USERNAME/PASSWORD。
-func (runtime *runtimeContext) fetchRegistryTags(ctx context.Context, host, repository string, creds registryCredentials) ([]string, error) {
-	baseURL := "https://" + host
+func (runtime runtimeContext) fetchRegistryTags(ctx context.Context, scheme, host, repository string, creds registryCredentials) ([]string, error) {
+	if scheme != "http" && scheme != "https" {
+		return nil, fmt.Errorf("仓库协议 %q 无效", scheme)
+	}
+	baseURL := scheme + "://" + host
 	var token string
 	var allTags []string
-	last := ""
+	pageURL := registryTagsURL(baseURL, repository, "")
+	seenPages := make(map[string]struct{})
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		pageURL := registryTagsURL(baseURL, repository, last)
+		if _, exists := seenPages[pageURL]; exists {
+			return nil, fmt.Errorf("仓库标签分页链接重复，已停止查询")
+		}
+		seenPages[pageURL] = struct{}{}
 		resp, err := runtime.doRegistryGet(ctx, pageURL, token)
 		if err != nil {
 			return nil, err
@@ -33,6 +51,9 @@ func (runtime *runtimeContext) fetchRegistryTags(ctx context.Context, host, repo
 
 		if resp.StatusCode == http.StatusUnauthorized {
 			resp.Body.Close()
+			if scheme != "https" {
+				return nil, fmt.Errorf("明文 HTTP 仓库只支持匿名查询，请改用 HTTPS 后认证")
+			}
 			token, err = runtime.requestRegistryToken(ctx, host, repository, creds, resp)
 			if err != nil {
 				return nil, err
@@ -54,7 +75,6 @@ func (runtime *runtimeContext) fetchRegistryTags(ctx context.Context, host, repo
 		}
 
 		var payload struct {
-			Name string   `json:"name"`
 			Tags []string `json:"tags"`
 		}
 		if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
@@ -64,16 +84,107 @@ func (runtime *runtimeContext) fetchRegistryTags(ctx context.Context, host, repo
 		resp.Body.Close()
 
 		allTags = append(allTags, payload.Tags...)
+		nextLink, err := registryNextLink(resp.Header.Values("Link"))
+		if err != nil {
+			return nil, err
+		}
+		if nextLink != "" {
+			pageURL, err = resolveRegistryNextLink(pageURL, nextLink)
+			if err != nil {
+				return nil, err
+			}
+			continue
+		}
+		// 兼容未提供 Link、仅支持 last 游标的仓库。
 		if len(payload.Tags) < registryTagsPageSize {
 			break
 		}
-		nextLast := payload.Tags[len(payload.Tags)-1]
-		if nextLast == last {
-			break
-		}
-		last = nextLast
+		pageURL = registryTagsURL(baseURL, repository, payload.Tags[len(payload.Tags)-1])
 	}
 	return allTags, nil
+}
+
+func registryNextLink(values []string) (string, error) {
+	var next string
+	for _, value := range values {
+		for _, item := range splitRegistryLinkValues(value) {
+			item = strings.TrimSpace(item)
+			if item == "" {
+				continue
+			}
+			link, ok := strings.CutPrefix(item, "<")
+			target, params, closed := strings.Cut(link, ">")
+			if !ok || !closed {
+				return "", fmt.Errorf("仓库返回的 Link 响应头格式无效")
+			}
+			// 使用标准库解析分号参数，避免把引号内的分号误认成参数分隔符。
+			_, attrs, err := mime.ParseMediaType("link" + params)
+			if err != nil {
+				return "", fmt.Errorf("仓库返回的 Link 参数无效: %w", err)
+			}
+			for _, rel := range strings.Fields(attrs["rel"]) {
+				if !strings.EqualFold(rel, "next") {
+					continue
+				}
+				if next != "" || strings.TrimSpace(target) == "" {
+					return "", fmt.Errorf("仓库返回了重复或空的 next 链接")
+				}
+				next = target
+			}
+		}
+	}
+	return next, nil
+}
+
+func splitRegistryLinkValues(header string) []string {
+	var values []string
+	start := 0
+	inAngle, inQuote, escaped := false, false, false
+	for i, char := range header {
+		if escaped {
+			escaped = false
+			continue
+		}
+		if char == '\\' && inQuote {
+			escaped = true
+			continue
+		}
+		switch char {
+		case '<':
+			if !inQuote {
+				inAngle = true
+			}
+		case '>':
+			if !inQuote {
+				inAngle = false
+			}
+		case '"':
+			if !inAngle {
+				inQuote = !inQuote
+			}
+		case ',':
+			if !inAngle && !inQuote {
+				values = append(values, header[start:i])
+				start = i + 1
+			}
+		}
+	}
+	return append(values, header[start:])
+}
+
+func resolveRegistryNextLink(pageURL, target string) (string, error) {
+	current, err := url.Parse(pageURL)
+	if err != nil {
+		return "", fmt.Errorf("仓库分页地址无效: %w", err)
+	}
+	next, err := current.Parse(target)
+	if err != nil {
+		return "", fmt.Errorf("仓库 next 链接无效: %w", err)
+	}
+	if next.Scheme != current.Scheme || !strings.EqualFold(next.Host, current.Host) || next.User != nil || next.EscapedPath() != current.EscapedPath() || next.Fragment != "" {
+		return "", fmt.Errorf("分页链接超出当前仓库范围，已拒绝请求")
+	}
+	return next.String(), nil
 }
 
 // 把 Registry API 的非 200 响应翻译成可操作的错误信息。
@@ -116,7 +227,7 @@ func registryTagsURL(baseURL, repository, last string) string {
 }
 
 // 发送一次 Registry API GET 请求，携带可选的 Bearer token。
-func (runtime *runtimeContext) doRegistryGet(ctx context.Context, requestURL, token string) (*http.Response, error) {
+func (runtime runtimeContext) doRegistryGet(ctx context.Context, requestURL, token string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, requestURL, nil)
 	if err != nil {
 		return nil, fmt.Errorf("创建仓库请求失败: %w", err)
@@ -134,7 +245,7 @@ func (runtime *runtimeContext) doRegistryGet(ctx context.Context, requestURL, to
 
 // 按 Registry 的 WWW-Authenticate 挑战获取访问 token。
 // 挑战形如：Bearer realm="https://...",service="...",scope="repository:ns/img:pull"。
-func (runtime *runtimeContext) requestRegistryToken(ctx context.Context, host, repository string, creds registryCredentials, challengeResp *http.Response) (string, error) {
+func (runtime runtimeContext) requestRegistryToken(ctx context.Context, host, repository string, creds registryCredentials, challengeResp *http.Response) (string, error) {
 	scheme, params := parseRegistryAuthChallenge(challengeResp.Header.Get("WWW-Authenticate"))
 	if !strings.EqualFold(scheme, "Bearer") {
 		return "", fmt.Errorf("仓库 %s 要求 %q 认证，目前仅支持 Bearer", host, scheme)
@@ -144,7 +255,11 @@ func (runtime *runtimeContext) requestRegistryToken(ctx context.Context, host, r
 		return "", fmt.Errorf("仓库 %s 未提供认证地址 realm", host)
 	}
 
-	query := url.Values{}
+	authURL, err := url.Parse(realm)
+	if err != nil || authURL.Scheme != "https" || authURL.Host == "" || authURL.User != nil {
+		return "", fmt.Errorf("仓库 %s 的认证地址必须是有效的 HTTPS 地址", host)
+	}
+	query := authURL.Query()
 	if service := params["service"]; service != "" {
 		query.Set("service", service)
 	}
@@ -154,7 +269,8 @@ func (runtime *runtimeContext) requestRegistryToken(ctx context.Context, host, r
 	}
 	query.Set("scope", scope)
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, realm+"?"+query.Encode(), nil)
+	authURL.RawQuery = query.Encode()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, authURL.String(), nil)
 	if err != nil {
 		return "", fmt.Errorf("创建仓库令牌请求失败: %w", err)
 	}

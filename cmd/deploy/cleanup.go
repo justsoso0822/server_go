@@ -44,7 +44,7 @@ func (cfg deployment) cleanupSlots(ctx context.Context, color string, offline bo
 		return fmt.Errorf("指定保留的 %s 实例不可用，未执行清理: %w", color, err)
 	}
 	// 网关有响应时必须与用户指定的保留颜色一致。连续探测避免因瞬时错误误删。
-	route, err := cfg.currentRoute(ctx, min(cfg.CutoverTimeout, 5*time.Second))
+	route, err := cfg.currentRoute(ctx, min(cfg.Release.CutoverTimeout, 5*time.Second))
 	if err == nil {
 		if route.Color != color || route.Version != keep.Version {
 			return fmt.Errorf("当前接流实例为 %s %s，与保留目标不符，已拒绝清理", route.Color, route.Version)
@@ -59,8 +59,8 @@ func (cfg deployment) cleanupSlots(ctx context.Context, color string, offline bo
 		if !offline {
 			return fmt.Errorf("网关不可达，无法确认流量归属。确认要保留 %s、排空并删除 %s 后，可执行 cleanup %s keep=%s offline=true: %w", color, other.Color, cfg.Env, color, err)
 		}
-		if keep.Priority < other.Priority {
-			warning := fmt.Sprintf("警告：网关不可达，保留 %s 的优先级 %d 低于 %s 的 %d，可能删除实际接流实例", color, keep.Priority, other.Color, other.Priority)
+		if keep.Priority <= other.Priority {
+			warning := fmt.Sprintf("警告：网关不可达，无法确认保留 %s 的优先级 %d 高于 %s 的 %d，可能删除实际接流实例", color, keep.Priority, other.Color, other.Priority)
 			if discard != other.Color {
 				return fmt.Errorf("%s。核实后需额外指定 discard=%s", warning, other.Color)
 			}
@@ -68,8 +68,9 @@ func (cfg deployment) cleanupSlots(ctx context.Context, color string, offline bo
 		}
 		fmt.Printf("网关不可达，根据显式指定保留 %s，准备清理 %s\n", color, other.Color)
 	}
+	// 网关确认可能耗时数秒，删除前再次确认保留实例仍能接流。
 	if err := cfg.checkKeeper(ctx, keep); err != nil {
-		return err
+		return fmt.Errorf("删除前复检 %s 失败，未执行清理: %w", color, err)
 	}
 	if other.Abnormal != "" {
 		// 再次核对同名容器的 ID 和状态。若已恢复，必须重新走正常排水流程。

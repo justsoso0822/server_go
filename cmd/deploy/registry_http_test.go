@@ -27,6 +27,7 @@ func TestRegistryHTTP(t *testing.T) {
 		{"匿名空仓库", 0, ""}, {"授权分页", registryTagsPageSize + 1, ""}, {"拒绝令牌", 0, "拒绝认证"},
 		{"令牌为空", 0, "空令牌"}, {"令牌损坏", 0, "解析仓库令牌"}, {"二次拒绝", 0, "认证失败"},
 		{"无认证地址", 0, "realm"}, {"不支持的认证", 0, "仅支持 Bearer"}, {"仓库不存在", 0, "NAME_UNKNOWN"},
+		{"明文认证地址", 0, "HTTPS"},
 		{"服务异常", 0, "HTTP 503"}, {"响应损坏", 0, "/team/app 的标签响应失败"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -76,6 +77,9 @@ func TestRegistryHTTP(t *testing.T) {
 					if tc.name == "无认证地址" {
 						challenge = `Bearer service="demo"`
 					}
+					if tc.name == "明文认证地址" {
+						challenge = fmt.Sprintf(`Bearer realm="http://%s/token"`, r.Host)
+					}
 					if tc.name == "不支持的认证" {
 						challenge = `Basic realm="demo"`
 					}
@@ -97,7 +101,7 @@ func TestRegistryHTTP(t *testing.T) {
 			defer server.Close()
 			runtime := runtimeContext{registryClient: server.Client()}
 			runtime.registryClient.Timeout = 3 * time.Second
-			tags, err := runtime.fetchRegistryTags(t.Context(), strings.TrimPrefix(server.URL, "https://"), "team/app", registryCredentials{"fixture", "demo"})
+			tags, err := runtime.fetchRegistryTags(t.Context(), "https", strings.TrimPrefix(server.URL, "https://"), "team/app", registryCredentials{"fixture", "demo"})
 			if len(tags) != tc.want || (tc.failure == "" && err != nil) || (tc.failure != "" && (err == nil || !strings.Contains(err.Error(), tc.failure))) {
 				t.Fatalf("返回 %d 个标签，错误 %v", len(tags), err)
 			}
@@ -156,7 +160,7 @@ func TestListTagsCLI(t *testing.T) {
 	dir := t.TempDir()
 	rt := newRuntime(dir)
 	rt.registryClient = server.Client()
-	env := "APP_NAME=demo\nIMAGE_REGISTRY=" + server.URL + "/team\nIMAGE_REGISTRY_USERNAME=fixture\nIMAGE_REGISTRY_PASSWORD=demo\n"
+	env := "APP_NAME=demo\nIMAGE_REGISTRY=" + server.URL + "/team\nIMAGE_REGISTRY_USERNAME=fixture\nIMAGE_REGISTRY_PASSWORD=demo\nAPP_PORT=bad\nIMAGE_SOURCE=bad\nTRAEFIK_DASHBOARD_ENABLED=bad\n"
 	if err := os.WriteFile(filepath.Join(dir, ".env.test"), []byte(env), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -203,7 +207,7 @@ func TestRegistryCancellation(t *testing.T) {
 			}))
 			defer server.Close()
 			rt := runtimeContext{registryClient: server.Client()}
-			_, err := rt.fetchRegistryTags(ctx, strings.TrimPrefix(server.URL, "https://"), "team/app", registryCredentials{})
+			_, err := rt.fetchRegistryTags(ctx, "https", strings.TrimPrefix(server.URL, "https://"), "team/app", registryCredentials{})
 			if !errors.Is(err, context.Canceled) {
 				t.Fatal(err)
 			}
@@ -214,5 +218,107 @@ func TestRegistryCancellation(t *testing.T) {
 	cancel()
 	if _, err := dockerCredentialHelper(ctx, "fixture", "registry.invalid"); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
+	}
+}
+
+func TestRegistryTagsFollowsUnderfilledNextLink(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch calls.Add(1) {
+		case 1:
+			w.Header().Set("Link", `<?first>; rel="first"; title="a,b;c", </v2/team/app/tags/list?n=1000&last=tag-b>; rel="next"`)
+			fmt.Fprint(w, `{"tags":["tag-a","tag-b"]}`)
+		case 2:
+			if r.URL.Query().Get("last") != "tag-b" {
+				t.Errorf("next 链接游标错误: %s", r.URL.RawQuery)
+			}
+			fmt.Fprint(w, `{"tags":["tag-c"]}`)
+		default:
+			t.Errorf("收到意外的分页请求 %s", r.URL)
+		}
+	}))
+	defer server.Close()
+	runtime := runtimeContext{registryClient: server.Client()}
+	host := strings.TrimPrefix(server.URL, "https://")
+	tags, err := runtime.fetchRegistryTags(t.Context(), "https", host, "team/app", registryCredentials{})
+	if err != nil || !slices.Equal(tags, []string{"tag-a", "tag-b", "tag-c"}) || calls.Load() != 2 {
+		t.Fatalf("标签 %v，请求数 %d，错误 %v", tags, calls.Load(), err)
+	}
+}
+
+func TestRegistryTagPaginationGuards(t *testing.T) {
+	for _, tc := range []struct{ link, match string }{
+		{`<?n=1000>; rel=next`, "分页链接重复"},
+		{`<>; rel=next`, "空的 next"},
+		{`<?n=1>; rel=next, <?n=2>; rel=next`, "重复"},
+		{`</v2/team/other/tags/list>; rel=next`, "超出"},
+	} {
+		t.Run(tc.link, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Link", tc.link)
+				fmt.Fprint(w, `{"tags":["a"]}`)
+			}))
+			defer server.Close()
+			rt := newRuntime(t.TempDir())
+			_, err := rt.fetchRegistryTags(t.Context(), "http", strings.TrimPrefix(server.URL, "http://"), "team/app", registryCredentials{})
+			if err == nil || !strings.Contains(err.Error(), tc.match) {
+				t.Fatalf("异常分页未被拒绝，%v", err)
+			}
+		})
+	}
+}
+
+func TestRegistryHTTPRequiresAnonymousAccess(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" || r.URL.Path == "/token" {
+			t.Error("明文请求不应使用认证")
+		}
+		w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Bearer realm="http://%s/token"`, r.Host))
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer server.Close()
+	rt := newRuntime(t.TempDir())
+	_, err := rt.fetchRegistryTags(t.Context(), "http", strings.TrimPrefix(server.URL, "http://"), "team/app", registryCredentials{"fixture", "demo"})
+	if err == nil || !strings.Contains(err.Error(), "匿名") {
+		t.Fatal(err)
+	}
+}
+
+func TestRegistryTagsRejectsForeignNextLink(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Link", `<https://other.invalid/v2/team/app/tags/list?n=1000&last=tag-a>; rel="next"`)
+		fmt.Fprint(w, `{"tags":["tag-a"]}`)
+	}))
+	defer server.Close()
+	runtime := runtimeContext{registryClient: server.Client()}
+	host := strings.TrimPrefix(server.URL, "https://")
+	if _, err := runtime.fetchRegistryTags(t.Context(), "https", host, "team/app", registryCredentials{"user", "secret"}); err == nil || !strings.Contains(err.Error(), "超出当前仓库范围") {
+		t.Fatalf("跨仓库分页链接未被拒绝: %v", err)
+	}
+}
+
+func TestRegistryTagsUsesConfiguredHTTP(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"tags":["internal"]}`)
+	}))
+	defer server.Close()
+	dir := t.TempDir()
+	env := "APP_NAME=demo\nIMAGE_REGISTRY=" + server.URL + "/team\n"
+	if err := os.WriteFile(filepath.Join(dir, ".env.test"), []byte(env), 0600); err != nil {
+		t.Fatal(err)
+	}
+	runtime := newRuntime(dir)
+	config, err := runtime.loadImageConfig(environment{name: "test", registry: "fallback.invalid"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.Image.RegistryScheme != "http" {
+		t.Fatalf("显式 HTTP 协议丢失: %q", config.Image.RegistryScheme)
+	}
+	host, repository := splitImageRepository(config.Image.Registry, config.App.Name)
+	runtime.registryClient = server.Client()
+	tags, err := runtime.fetchRegistryTags(t.Context(), config.Image.RegistryScheme, host, repository, registryCredentials{})
+	if err != nil || !slices.Equal(tags, []string{"internal"}) {
+		t.Fatalf("HTTP Registry 标签查询失败: tags=%v err=%v", tags, err)
 	}
 }
