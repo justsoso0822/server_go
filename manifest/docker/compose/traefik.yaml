@@ -11,32 +11,23 @@ services:
         image: traefik:v3.7.0
         container_name: ${APP_NAME:-server-go}-gateway
         restart: unless-stopped
-        command:
-            # Dashboard/API 默认关闭，避免非本地环境暴露或占用 8080/18080
-            - --api=false
-            - --api.dashboard=false
-            # 业务流量入口
-            - --entrypoints.web.address=:${GATEWAY_CONTAINER_PORT:-7001}
-            # 启用 Docker 服务发现
-            - --providers.docker=true
-            - --providers.docker.endpoint=unix:///var/run/docker.sock
-            # 仅暴露带 traefik.enable=true 的容器
-            - --providers.docker.exposedbydefault=false
-            # 指定服务发现网络
-            - --providers.docker.network=${APP_NAME:-server-go}-network
-            - --providers.docker.constraints=Label(`traefik.enable`,`true`)
-            # 启用访问日志
-            - --accesslog=true
-            - --accesslog.format=${TRAEFIK_ACCESSLOG_FORMAT:-json}
-            # 只记录异常请求：4xx/5xx、发生重试、耗时超过 500ms（任一命中即保留）。
-            # 正常请求的明细由应用 AccessLog 负责，避免网关与应用重复记两份，
-            # 把本地 json-file 的 100MB 轮转空间迅速耗尽。
-            - --accesslog.filters.statusCodes=400-599
-            - --accesslog.filters.retryAttempts=true
-            - --accesslog.filters.minDuration=500ms
-            - --log.level=INFO
-            # 启用 /ping 端点（healthcheck 依赖）
-            - --ping=true
+        environment:
+            TRAEFIK_API: 'false'
+            TRAEFIK_API_DASHBOARD: 'false'
+            TRAEFIK_ENTRYPOINTS_WEB_ADDRESS: ':${GATEWAY_CONTAINER_PORT:-7001}'
+            TRAEFIK_PROVIDERS_DOCKER: 'true'
+            TRAEFIK_PROVIDERS_DOCKER_ENDPOINT: unix:///var/run/docker.sock
+            TRAEFIK_PROVIDERS_DOCKER_EXPOSEDBYDEFAULT: 'false'
+            TRAEFIK_PROVIDERS_DOCKER_NETWORK: ${APP_NAME:-server-go}-network
+            TRAEFIK_PROVIDERS_DOCKER_CONSTRAINTS: 'Label(`traefik.enable`,`true`)'
+            TRAEFIK_ACCESSLOG: 'true'
+            TRAEFIK_ACCESSLOG_FORMAT: ${TRAEFIK_ACCESSLOG_FORMAT:-json}
+            # 保留 4xx/5xx、重试或耗时超过 500ms 的请求。
+            TRAEFIK_ACCESSLOG_FILTERS_STATUSCODES: '400-599'
+            TRAEFIK_ACCESSLOG_FILTERS_RETRYATTEMPTS: 'true'
+            TRAEFIK_ACCESSLOG_FILTERS_MINDURATION: 500ms
+            TRAEFIK_LOG_LEVEL: INFO
+            TRAEFIK_PING: 'true'
         ports:
             # 业务流量端口映射
             - '${GATEWAY_PUBLISHED_PORT:-7001}:${GATEWAY_CONTAINER_PORT:-7001}'

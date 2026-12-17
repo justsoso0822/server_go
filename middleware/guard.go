@@ -36,10 +36,10 @@ func TestEnvGuard(env string) gin.HandlerFunc {
 	}
 }
 
-// 只允许容器内部直连调用，拒绝经网关转发的请求。
+// 只允许应用所在网络命名空间的回环地址直连，拒绝经网关转发的请求。
 func InternalOnly() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if hasForwardedHeader(c) || !isInternalRemoteAddr(c.Request.RemoteAddr) {
+		if hasForwardedHeader(c) || !isLoopbackRemoteAddr(c.Request.RemoteAddr) {
 			c.AbortWithStatusJSON(http.StatusNotFound, gin.H{"ok": false})
 			return
 		}
@@ -56,7 +56,7 @@ func hasForwardedHeader(c *gin.Context) bool {
 	return false
 }
 
-func isInternalRemoteAddr(remoteAddr string) bool {
+func isLoopbackRemoteAddr(remoteAddr string) bool {
 	host, _, err := net.SplitHostPort(strings.TrimSpace(remoteAddr))
 	if err != nil {
 		host = strings.TrimSpace(remoteAddr)
@@ -66,6 +66,5 @@ func isInternalRemoteAddr(remoteAddr string) bool {
 	if err != nil {
 		return false
 	}
-	addr = addr.Unmap()
-	return addr.IsLoopback() || addr.IsPrivate() || addr.IsLinkLocalUnicast()
+	return addr.Unmap().IsLoopback()
 }

@@ -1,0 +1,384 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+)
+
+// 仅替代 Docker CLI 和网关网络边界。所有发布决策、轮询、重试、回退均执行真实代码。
+type scenario struct {
+	t        *testing.T
+	cfg      deployment
+	slots    map[string]string
+	active   string
+	gateway  bool
+	hash     string
+	priority int
+	events   []string
+	faults   map[string]int
+	replies  map[string]string
+	routes   []string
+}
+
+func simulate(t *testing.T, run func(*scenario)) {
+	t.Helper()
+	synctest.Test(t, func(t *testing.T) {
+		s := &scenario{t: t, slots: map[string]string{"blue": "2026-12-17-14-05-31"}, active: "blue", gateway: true,
+			hash: strings.Repeat("a", 64), priority: 101, faults: map[string]int{}, replies: map[string]string{}}
+		s.cfg = deployment{executor: s, deployConfig: deployConfig{
+			AppName: "demo", Env: "test", Version: "2026-12-17-14-05-32", ImageSource: "remote", Registry: "example.invalid",
+			FileVars: map[string]string{"APP_CONFIG_FILE": "config.test.yaml"}, AppPort: "7001",
+			GatewayPublishedPort: "12345", TraefikComposeFile: "traefik.yaml", EnvFile: ".env.test",
+			// 避免让超时与轮询定时器在同一虚拟时刻触发。
+			HealthTimeout: 3200 * time.Millisecond, CutoverTimeout: 3200 * time.Millisecond, CutoverConfirmations: 3, DrainTimeout: 3200 * time.Millisecond,
+		}}
+		s.cfg.runtime = &runtimeContext{probeClient: &http.Client{Transport: s, Timeout: time.Second}}
+		run(s)
+	})
+}
+
+func (s *scenario) count(key string) int {
+	n := 0
+	for _, event := range s.events {
+		if event == key {
+			n++
+		}
+	}
+	return n
+}
+
+func (s *scenario) record(key string) error {
+	s.events = append(s.events, key)
+	if s.faults[key+"#"+strconv.Itoa(s.count(key))] != 0 {
+		return fmt.Errorf("模拟失败 %s", key)
+	}
+	if s.faults[key] != 0 {
+		s.faults[key]--
+		return fmt.Errorf("模拟失败 %s", key)
+	}
+	return nil
+}
+
+func (s *scenario) reply(key, value string) (string, error) {
+	if err := s.record(key); err != nil {
+		return "", err
+	}
+	if out, ok := s.replies[key+"#"+strconv.Itoa(s.count(key))]; ok {
+		return out, nil
+	}
+	if out, ok := s.replies[key]; ok {
+		return out, nil
+	}
+	return value, nil
+}
+
+func jsonValue(v any) string {
+	b, err := json.Marshal(v)
+	if err != nil {
+		panic(err)
+	}
+	return string(b)
+}
+
+func (s *scenario) health(color string) string {
+	return jsonValue(healthResponse{Color: color, Version: s.slots[color], Environment: "test"})
+}
+
+func (s *scenario) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.Host != "127.0.0.1:12345" || req.URL.Path != "/health" {
+		s.t.Fatalf("意外网关请求 %s", req.URL)
+	}
+	data, err := s.reply("route."+s.active, s.health(s.active))
+	if err != nil {
+		return nil, err
+	}
+	status := 200
+	if len(s.routes) > 0 {
+		data = s.routes[0]
+		s.routes = s.routes[1:]
+	}
+	if data == "503" {
+		status = 503
+	}
+	return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(data)), Header: make(http.Header), Request: req}, nil
+}
+
+func colorOf(name string) string { return strings.TrimPrefix(strings.TrimPrefix(name, "demo-"), "id-") }
+
+func (s *scenario) output(ctx context.Context, a ...string) (string, error) {
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	last := a[len(a)-1]
+	switch a[0] {
+	case "ps":
+		if slices.Contains(a, "--no-trunc") {
+			return s.reply("state", "demo-blue id-blue running\ndemo-green id-green running")
+		}
+		names := []string{}
+		if s.gateway {
+			names = append(names, "demo-gateway")
+		}
+		for color := range s.slots {
+			names = append(names, "demo-"+color)
+		}
+		return s.reply("list", strings.Join(names, "\n"))
+	case "inspect":
+		c := colorOf(last)
+		if slices.Contains(a, "{{.State.Health.Status}}") {
+			return s.reply("status."+c, "healthy")
+		}
+		labels := map[string]string{"com.docker.compose.project": "demo", "com.docker.compose.service": c}
+		if c == "gateway" {
+			labels["com.docker.compose.service"] = "traefik"
+			labels["com.docker.compose.config-hash"] = s.hash
+		} else {
+			p := 100
+			if c != s.active {
+				p = 99
+			}
+			labels["traefik.http.routers.demo-"+c+".priority"] = strconv.Itoa(p)
+		}
+		env := []string{"APP_ENV=test", "APP_CONFIG_FILE=config.test.yaml", "APP_VERSION=" + s.slots[c], "APP_PORT=7001", "APP_COLOR=" + c}
+		return s.reply("inspect."+c, jsonValue(map[string]any{
+			"Id": "id-" + c, "Config": map[string]any{"Labels": labels, "Env": env}, "State": map[string]bool{"Running": true},
+		}))
+	case "compose":
+		if slices.Contains(a, "--hash") {
+			return s.reply("hash", "traefik "+strings.Repeat("a", 64))
+		}
+		c := strings.TrimSuffix(filepath.Base(a[2]), ".yaml")
+		svc := map[string]any{
+			"container_name": "demo-" + c, "image": s.cfg.image(),
+			"environment": map[string]string{"APP_ENV": "test", "APP_PORT": "7001", "APP_CONFIG_FILE": "config.test.yaml", "APP_VERSION": s.cfg.Version, "APP_COLOR": c},
+			"labels":      map[string]string{"traefik.http.routers.demo-" + c + ".priority": strconv.Itoa(s.priority)},
+			"healthcheck": map[string]any{"test": []string{"CMD-SHELL", "test -f " + gateFile}},
+			"volumes":     []any{map[string]any{"type": "bind", "source": "config.test.yaml", "target": "/app/manifest/config/config.test.yaml", "read_only": true}},
+		}
+		return s.reply("config."+c, jsonValue(map[string]any{"services": map[string]any{c: svc}}))
+	case "exec":
+		c := colorOf(a[1])
+		if a[2] == "test" {
+			return s.reply("marker."+c, "")
+		}
+		path := strings.TrimPrefix(last, "http://127.0.0.1:7001")
+		switch path {
+		case "/health/ready":
+			return s.reply("ready."+c, "{}")
+		case "/health/lb":
+			return s.reply("lb."+c, "{}")
+		case "/health":
+			return s.reply("health."+c, s.health(c))
+		case "/internal/control/reject-new-requests":
+			if !slices.Contains(a, "--post-data=") {
+				s.t.Fatal("控制操作必须使用 POST")
+			}
+			return s.reply("reject."+c, "{}")
+		case "/health/detail":
+			return s.reply("detail."+c, fmt.Sprintf(`{"color":"%s","rejecting":true,"activeRequests":0}`, c))
+		}
+	case "images":
+		return s.reply("images", "")
+	}
+	s.t.Fatalf("未预期的查询 %q", a)
+	return "", nil
+}
+
+func (s *scenario) command(ctx context.Context, a ...string) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	switch a[0] {
+	case "build":
+		return s.record("build")
+	case "rmi":
+		return s.record("rmi." + extractImageTag(a[1]))
+	case "compose":
+		c := strings.TrimSuffix(filepath.Base(a[2]), ".yaml")
+		if c == "traefik" {
+			if err := s.record("gateway.up"); err != nil {
+				return err
+			}
+			s.hash = strings.Repeat("a", 64)
+			s.gateway = true
+			return nil
+		}
+		switch a[5] {
+		case "pull":
+			return s.record("pull." + c)
+		case "up":
+			if !slices.Contains(a, "--force-recreate") || !slices.Contains(a, "never") {
+				s.t.Fatal("必须重建预热实例，禁止隐式拉取")
+			}
+			if err := s.record("up." + c); err != nil {
+				return err
+			}
+			s.slots[c] = s.cfg.Version
+			return nil
+		case "rm":
+			return s.remove(c)
+		}
+	case "exec":
+		c := colorOf(a[1])
+		if a[2] == "touch" {
+			if err := s.record("open." + c); err != nil {
+				return err
+			}
+			s.active = c
+			return nil
+		}
+		if a[2] == "rm" {
+			if err := s.record("close." + c); err != nil {
+				return err
+			}
+			s.active = oppositeColor(c)
+			return nil
+		}
+	case "stop":
+		return s.record("stop." + colorOf(a[1]))
+	case "rm":
+		if a[1] == "-f" {
+			if err := s.record("force." + colorOf(a[2])); err != nil {
+				return err
+			}
+			return s.remove(colorOf(a[2]))
+		}
+		return s.remove(colorOf(a[1]))
+	}
+	s.t.Fatalf("未预期的写操作 %q", a)
+	return nil
+}
+
+func (s *scenario) remove(c string) error {
+	if err := s.record("remove." + c); err != nil {
+		return err
+	}
+	delete(s.slots, c)
+	return nil
+}
+
+func (s *scenario) expect(err error, fragment, slots string) {
+	s.t.Helper()
+	if (fragment == "" && err != nil) || (fragment != "" && (err == nil || !strings.Contains(err.Error(), fragment))) {
+		s.t.Fatalf("期望错误 %q，得到 %v，步骤 %v", fragment, err, s.events)
+	}
+	var names []string
+	for _, c := range []string{"blue", "green"} {
+		if _, ok := s.slots[c]; ok {
+			names = append(names, c)
+		}
+	}
+	if strings.Join(names, ",") != slots {
+		s.t.Fatalf("期望保留 %s，实际 %v，步骤 %v", slots, names, s.events)
+	}
+}
+
+func TestReleasePaths(t *testing.T) {
+	for _, tc := range []struct {
+		name, source    string
+		first, rollback bool
+	}{
+		{"首次发布", "local", true, false}, {"现场构建", "local", false, false}, {"远程拉取", "remote", false, false},
+		{"本地历史版本", "local", false, true}, {"远程回滚", "remote", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			simulate(t, func(s *scenario) {
+				t := s.t
+				target := "green"
+				if tc.first {
+					s.gateway = false
+					s.slots = map[string]string{}
+					s.priority = 100
+					target = "blue"
+				}
+				s.cfg.Rollback = tc.rollback
+				s.cfg.ImageSource = tc.source
+				s.expect(s.cfg.release(s.t.Context()), "", target)
+				if s.active != target || s.slots[target] != "2026-12-17-14-05-32" || (s.count("build") == 1) != (tc.source == "local" && !tc.rollback) || (s.count("pull."+target) == 1) != (tc.source == "remote") {
+					t.Fatal(s.events)
+				}
+				if !tc.first {
+					want := []string{"open.green", "route.green", "route.green", "route.green", "reject.blue", "detail.blue", "stop.blue", "remove.blue"}
+					if len(s.events) < len(want) || !slices.Equal(s.events[len(s.events)-len(want):], want) {
+						t.Fatal(s.events)
+					}
+				}
+			})
+		})
+	}
+}
+
+func TestReleaseFaultMatrix(t *testing.T) {
+	for _, tc := range []struct{ step, match, remain string }{
+		{"list", "list", "blue"}, {"inspect.blue", "inspect.blue", "blue"}, {"hash", "hash", "blue"},
+		{"inspect.gateway", "inspect.gateway", "blue"}, {"gateway.up", "gateway.up", "blue"},
+		{"status.gateway", "status.gateway", "blue"}, {"config.green", "config.green", "blue"},
+		{"pull.green", "pull.green", "blue"}, {"build", "build", "blue"}, {"up.green", "启动 green 失败", "blue"},
+		{"ready.green", "ready.green", "blue"}, {"health.green", "health.green", "blue"},
+		{"open.green", "已撤回", "blue"}, {"route.green", "已撤回", "blue"},
+		{"close.green", "无法关闭", "blue,green"}, {"route.blue", "旧路由恢复未确认", "blue,green"},
+		{"reject.green", "清理新实例失败", "blue,green"}, {"remove.green", "清理新实例失败", "blue,green"},
+		{"reject.blue", "排水完成", "blue,green"}, {"detail.blue", "排水完成", "blue,green"},
+		{"stop.blue", "stop.blue", "blue,green"}, {"remove.blue", "remove.blue", "blue,green"},
+	} {
+		t.Run(tc.step, func(t *testing.T) {
+			simulate(t, func(s *scenario) {
+				t := s.t
+				s.faults[tc.step] = -1
+				switch tc.step {
+				case "gateway.up":
+					s.gateway = false
+				case "build":
+					s.cfg.ImageSource = "local"
+				case "close.green", "route.blue", "reject.green", "remove.green":
+					s.faults["route.green"] = -1
+				}
+				s.expect(s.cfg.release(s.t.Context()), tc.match, tc.remain)
+				if tc.remain == "blue" && (s.active != "blue" || s.count("stop.blue") > 0) {
+					t.Fatal(s.events)
+				}
+				if s.count("remove.green") > 0 && s.count("open.green") > 0 && s.count("route.blue") < 3 {
+					t.Fatal("未确认回切就删除目标")
+				}
+				if (tc.step == "reject.blue" || tc.step == "detail.blue") && s.count("stop.blue") > 0 {
+					t.Fatal("探测失败时不能停机")
+				}
+			})
+		})
+	}
+}
+
+func TestRouteConfirmationResets(t *testing.T) {
+	simulate(t, func(s *scenario) {
+		t := s.t
+		good := s.health("blue")
+		s.routes = []string{good, good, "503", good, "{", good, "{}", good, `{"color":"blue","version":"bad"}`, good, `{"color":"blue","version":"2026-12-17-14-05-31","environment":"production"}`, good, good, good}
+		s.cfg.CutoverTimeout = 10 * time.Second
+		n := len(s.routes)
+		if err := s.cfg.confirmGatewayRoute(s.t.Context(), slot{Color: "blue", Version: "2026-12-17-14-05-31"}); err != nil || s.count("route.blue") != n {
+			t.Fatalf("%v %v", err, s.events)
+		}
+	})
+}
+
+func TestCancelledBeforeRelease(t *testing.T) {
+	simulate(t, func(s *scenario) {
+		t := s.t
+		ctx, cancel := context.WithCancel(s.t.Context())
+		cancel()
+		if err := s.cfg.release(ctx); !errors.Is(err, context.Canceled) || len(s.events) > 0 {
+			t.Fatal(err, s.events)
+		}
+	})
+}

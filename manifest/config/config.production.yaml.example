@@ -1,11 +1,11 @@
 # 生产环境配置
 server:
   address: ":7001"
-  gracefulTimeout: 15
+  gracefulTimeout: 30
 
 app:
   keys:
-    - "SzNg8LgHjEUgTAc4"
+    - "REPLACE_WITH_UNIQUE_SIGNING_KEY"
   # 跨域白名单。生产环境留空即不允许浏览器跨域调用，H5 与 API 需要同域（同一域名下的静态目录/反代）。
   # 若必须跨域，按下面格式填写页面所在域名（不带结尾斜杠），也可用环境变量 APP_CORS_ORIGINS 覆盖。
   # allowedOrigins:
@@ -14,7 +14,7 @@ app:
 
 database:
   default:
-    dsn: "root:change_me@tcp(192.168.0.10:3219)/game_db_1?charset=utf8mb4&parseTime=true&loc=Local"
+    dsn: "USER:PASSWORD@tcp(MYSQL_PRIVATE_HOST:3306)/DATABASE?charset=utf8mb4&parseTime=true&loc=Local"
     debug: false
     cache: true
     maxIdle: 50
@@ -24,8 +24,8 @@ database:
 
 redis:
   default:
-    address: "192.168.0.20:6379"
-    pass: "change_me"
+    address: "REDIS_PRIVATE_HOST:6379"
+    pass: "REDIS_PASSWORD"
     db: 0
     dialTimeoutMs: 3000
     readTimeoutMs: 500

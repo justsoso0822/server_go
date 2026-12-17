@@ -1,29 +1,14 @@
-# Traefik Dashboard override.
+# Traefik Dashboard 差异配置。
 # 部署脚本仅在 TRAEFIK_DASHBOARD_ENABLED=true 时追加此 compose 文件。
 name: ${APP_NAME:-server-go}
 
 services:
     traefik:
-        command:
-            - --api=${TRAEFIK_API_ENABLED:-true}
-            - --api.dashboard=${TRAEFIK_DASHBOARD_ENABLED:-true}
-            - --entrypoints.web.address=:${GATEWAY_CONTAINER_PORT:-7001}
-            - --entrypoints.traefik.address=:8080
-            - --providers.docker=true
-            - --providers.docker.endpoint=unix:///var/run/docker.sock
-            - --providers.docker.exposedbydefault=false
-            - --providers.docker.network=${APP_NAME:-server-go}-network
-            - --providers.docker.constraints=Label(`traefik.enable`,`true`)
-            - --accesslog=true
-            - --accesslog.format=${TRAEFIK_ACCESSLOG_FORMAT:-json}
-            # 与基础配置保持一致：只记录异常请求（任一命中即保留）。
-            - --accesslog.filters.statusCodes=400-599
-            - --accesslog.filters.retryAttempts=true
-            - --accesslog.filters.minDuration=500ms
-            - --log.level=INFO
-            - --ping=true
+        environment:
+            TRAEFIK_API: 'true'
+            TRAEFIK_API_DASHBOARD: 'true'
+            TRAEFIK_ENTRYPOINTS_TRAEFIK_ADDRESS: ':8080'
         ports:
-            - '${GATEWAY_PUBLISHED_PORT:-7001}:${GATEWAY_CONTAINER_PORT:-7001}'
             - '${TRAEFIK_DASHBOARD_PORT:-18080}:8080'
         labels:
             - traefik.enable=true

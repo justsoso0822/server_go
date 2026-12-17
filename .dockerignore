@@ -34,3 +34,10 @@ cmd/
 
 # 部署临时文件
 .deploy.tmp/
+.deploy.build/
+.deploy.*.lock
+*.exe
+docs/
+log/
+practice/
+scratch/

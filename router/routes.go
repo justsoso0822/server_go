@@ -18,7 +18,7 @@ func registerHealth(r *gin.Engine) {
 	Handle(h, "/lb", handler.HealthLb)
 }
 
-// 内部控制接口只允许容器内网直连访问，用于蓝绿部署期间切流和排水。
+// 内部控制接口只允许本容器回环地址直连访问，用于蓝绿部署期间切流和排水。
 // 这里使用 Gin 的 RouterGroup.Use 给整组接口加 middleware.InternalOnly，
 // 避免每个 POST 路由重复写同一段访问控制逻辑。
 func registerControl(r *gin.Engine) {

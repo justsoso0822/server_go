@@ -5,7 +5,7 @@ server:
 
 app:
   keys:
-    - "SzNg8LgHjEUgTAc4"
+    - "REPLACE_WITH_UNIQUE_SIGNING_KEY"
   # 跨域白名单。留空时测试环境回显任意 Origin，便于内网联调；如需收紧按下面格式填写。
   # allowedOrigins:
   #   - "http://192.168.0.10:18090"
@@ -13,7 +13,7 @@ app:
 
 database:
   default:
-    dsn: "root:change_me@tcp(172.17.0.14:3306)/game_db_1?charset=utf8mb4&parseTime=true&loc=Local"
+    dsn: "USER:PASSWORD@tcp(MYSQL_PRIVATE_HOST:3306)/DATABASE?charset=utf8mb4&parseTime=true&loc=Local"
     debug: false
     maxIdle: 50
     maxOpen: 60
@@ -22,8 +22,8 @@ database:
 
 redis:
   default:
-    address: "172.17.25.15:6379"
-    pass: "change_me"
+    address: "REDIS_PRIVATE_HOST:6379"
+    pass: "REDIS_PASSWORD"
     db: 20
     dialTimeoutMs: 3000
     readTimeoutMs: 500

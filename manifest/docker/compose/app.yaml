@@ -1,0 +1,69 @@
+# 蓝绿槽位共享的应用配置，由部署工具注入颜色和时间标签。
+services:
+    app:
+        # 由部署进程注入实际镜像地址
+        image: ${APP_IMAGE:?APP_IMAGE is required}
+        container_name: ${APP_NAME:-server-go}-${APP_COLOR:?APP_COLOR is required}
+        restart: unless-stopped
+        # 为应用优雅退出留出额外时间，默认配置由部署工具覆盖
+        stop_grace_period: ${APP_STOP_GRACE_SECONDS:-35}s
+        # 新容器预热期间，Docker 服务发现不会将它加入网关。标记随容器重启保留，重建时清空。
+        healthcheck:
+            test: ['CMD-SHELL', 'test -f /tmp/release-enabled && wget -q -O /dev/null http://127.0.0.1:$${APP_PORT}/health/ready']
+            interval: 2s
+            timeout: 3s
+            retries: 2
+            start_period: 5s
+        environment:
+            # 应用名称（运行时读取）
+            APP_NAME: ${APP_NAME:-server-go}
+            # 运行环境（应用运行时读取，用于 Gin 模式和环境保护）
+            APP_ENV: ${APP_ENV:-local}
+            # 部署颜色标识（/health 响应中返回）
+            APP_COLOR: ${APP_COLOR:?APP_COLOR is required}
+            # 版本号（/health 响应中返回）
+            APP_VERSION: ${APP_VERSION:?APP_VERSION is required}
+            # 应用容器内 HTTP 服务端口，和 Traefik 后端端口保持一致
+            APP_PORT: ${APP_PORT:-7001}
+            # 应用配置文件
+            APP_CONFIG_FILE: ${APP_CONFIG_FILE:-config.local.yaml}
+            # 跨域白名单（逗号分隔），留空则按环境默认：local/test 回显任意 Origin，生产不放行
+            APP_CORS_ORIGINS: ${APP_CORS_ORIGINS:-}
+        logging:
+            driver: json-file
+            options:
+                # 单个日志文件最大 1GB
+                max-size: 1g
+                # 最多保留 5 个日志文件（单容器上限 5GB，约 1~2 小时写入量）
+                max-file: '5'
+        volumes:
+            # 仅挂载当前环境配置。源文件不存在时禁止 Docker 自动创建同名目录。
+            - type: bind
+              source: ../../config/${APP_CONFIG_FILE:-config.local.yaml}
+              target: /app/manifest/config/${APP_CONFIG_FILE:-config.local.yaml}
+              read_only: true
+              bind:
+                  create_host_path: false
+        # Traefik 服务发现 label
+        labels:
+            # 允许 Traefik 发现此容器
+            - traefik.enable=true
+            - traefik.docker.network=${APP_NAME:-server-go}-network
+            # 绑定 web 入口
+            - traefik.http.routers.${APP_NAME:-server-go}-${APP_COLOR:?APP_COLOR is required}.entrypoints=web
+            - traefik.http.routers.${APP_NAME:-server-go}-${APP_COLOR:?APP_COLOR is required}.priority=${RELEASE_PRIORITY:-100}
+            # 匹配所有路径
+            - "traefik.http.routers.${APP_NAME:-server-go}-${APP_COLOR:?APP_COLOR is required}.rule=PathPrefix(`/`)"
+            - traefik.http.routers.${APP_NAME:-server-go}-${APP_COLOR:?APP_COLOR is required}.service=${APP_NAME:-server-go}-${APP_COLOR:?APP_COLOR is required}
+            - traefik.http.services.${APP_NAME:-server-go}-${APP_COLOR:?APP_COLOR is required}.loadbalancer.server.port=${APP_PORT:-7001}
+            # 健康检查路径
+            - traefik.http.services.${APP_NAME:-server-go}-${APP_COLOR:?APP_COLOR is required}.loadbalancer.healthcheck.path=/health/lb
+            # 每 3s 检查一次
+            - traefik.http.services.${APP_NAME:-server-go}-${APP_COLOR:?APP_COLOR is required}.loadbalancer.healthcheck.interval=3s
+            - traefik.http.services.${APP_NAME:-server-go}-${APP_COLOR:?APP_COLOR is required}.loadbalancer.healthcheck.timeout=3s
+        networks:
+            app-network:
+                aliases:
+                    # 网络别名，便于调试时直连
+                    - ${APP_NAME:-server-go}-${APP_COLOR:?APP_COLOR is required}
+

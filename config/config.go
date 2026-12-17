@@ -87,6 +87,11 @@ func Load() (*Config, error) {
 		return nil, fmt.Errorf("unmarshal yaml: %w", err)
 	}
 
+	for _, key := range cfg.App.Keys {
+		if key == "REPLACE_WITH_UNIQUE_SIGNING_KEY" {
+			return nil, fmt.Errorf("请先替换配置模板中的签名密钥")
+		}
+	}
 	if port := strings.TrimSpace(os.Getenv("APP_PORT")); port != "" {
 		cfg.Server.Address = ":" + strings.TrimPrefix(port, ":")
 	}

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"app/bootstrap"
+	"app/handler"
 	"app/router"
 )
 
@@ -44,6 +45,10 @@ func run() error {
 		return err
 	}
 	defer func() { _ = app.Close() }()
+
+	monitor, cancelMonitor := context.WithCancel(context.Background())
+	defer cancelMonitor()
+	handler.MonitorReadiness(monitor)
 
 	srv := &http.Server{
 		Addr:              app.Config.Server.Address,

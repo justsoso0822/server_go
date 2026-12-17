@@ -1,5 +1,6 @@
 *.log
 .deploy.tmp/
+.deploy.build/
 .DS_Store
 Thumbs.db
 *.exe
@@ -13,3 +14,7 @@ main
 /.workbuddy
 /.agents
 /log
+.deploy.*.lock
+# 运行配置包含凭证，仅提交 .example 示例
+/manifest/config/config.yaml
+/manifest/config/config.*.yaml

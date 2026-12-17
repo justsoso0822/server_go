@@ -24,7 +24,7 @@ services:
             - --sql-mode=STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION
         ports:
             # 宿主机 330 -> 容器 3306
-            - '330:3306'
+            - '${LOCAL_MYSQL_PORT:-330}:3306'
         volumes:
             # 数据持久化
             - local-mysql-data:/var/lib/mysql
@@ -62,7 +62,7 @@ services:
             ]
         ports:
             # 宿主机 637 -> 容器 6379
-            - '637:6379'
+            - '${LOCAL_REDIS_PORT:-637}:6379'
         volumes:
             # AOF/RDB 持久化目录
             - local-redis-data:/data
