@@ -53,16 +53,8 @@ func (cfg deployment) pushImage(ctx context.Context, source string) error {
 }
 
 // 默认推送只认成功构建记录，不回退到目标仓库的旧标签或 latest。
-func (cfg deployment) pushLatestBuild(ctx context.Context) error {
-	local := cfg.deployConfig
-	if cfg.Env != "local" {
-		var err error
-		local, err = loadImageConfig("local")
-		if err != nil {
-			return err
-		}
-	}
-	record, err := readBuildRecord(local)
+func (cfg deployment) pushLatestBuild(ctx context.Context, local deployConfig) error {
+	record, err := cfg.readBuildRecord(local)
 	if err != nil {
 		return err
 	}

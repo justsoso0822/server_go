@@ -1,12 +1,15 @@
 package main
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // registryCredentials 是访问私有仓库所需的用户名和密码。
@@ -20,15 +23,15 @@ func (c registryCredentials) empty() bool {
 }
 
 // 按「.env.<env> 或进程环境变量 > docker login 凭证」的顺序解析仓库凭证。
-func resolveRegistryCredentials(envVars map[string]string, host string) registryCredentials {
+func resolveRegistryCredentials(ctx context.Context, envVars map[string]string, host string) (registryCredentials, error) {
 	username := resolveConfig(envVars, "IMAGE_REGISTRY_USERNAME", "")
 	if username != "" {
 		return registryCredentials{
 			username: username,
 			password: resolveConfig(envVars, "IMAGE_REGISTRY_PASSWORD", ""),
-		}
+		}, nil
 	}
-	return dockerLoginCredentials(host)
+	return dockerLoginCredentials(ctx, host)
 }
 
 // 返回 docker CLI 配置文件路径，优先使用 DOCKER_CONFIG，其次 ~/.docker/config.json。
@@ -44,14 +47,14 @@ func dockerConfigPath() string {
 }
 
 // 读取 docker login 保存的凭证，支持 config.json 内嵌 auth 和 credential helper 两种形式。
-func dockerLoginCredentials(host string) registryCredentials {
+func dockerLoginCredentials(ctx context.Context, host string) (registryCredentials, error) {
 	configPath := dockerConfigPath()
 	if configPath == "" {
-		return registryCredentials{}
+		return registryCredentials{}, nil
 	}
 	raw, err := os.ReadFile(configPath)
 	if err != nil {
-		return registryCredentials{}
+		return registryCredentials{}, nil
 	}
 
 	var config struct {
@@ -64,7 +67,7 @@ func dockerLoginCredentials(host string) registryCredentials {
 		CredHelpers map[string]string `json:"credHelpers"`
 	}
 	if err := json.Unmarshal(raw, &config); err != nil {
-		return registryCredentials{}
+		return registryCredentials{}, nil
 	}
 
 	for key, entry := range config.Auths {
@@ -72,10 +75,10 @@ func dockerLoginCredentials(host string) registryCredentials {
 			continue
 		}
 		if entry.Username != "" {
-			return registryCredentials{username: entry.Username, password: entry.Password}
+			return registryCredentials{username: entry.Username, password: entry.Password}, nil
 		}
 		if username, password, ok := decodeDockerAuth(entry.Auth); ok {
-			return registryCredentials{username: username, password: password}
+			return registryCredentials{username: username, password: password}, nil
 		}
 	}
 
@@ -90,17 +93,14 @@ func dockerLoginCredentials(host string) registryCredentials {
 		helper = config.CredsStore
 	}
 	if helper == "" {
-		return registryCredentials{}
+		return registryCredentials{}, nil
 	}
-	return dockerCredentialHelper(helper, host)
+	return dockerCredentialHelper(ctx, helper, host)
 }
 
 // 比较 docker config 中的仓库键与目标 host，兼容带协议前缀和末尾斜杠的写法。
 func sameRegistryHost(configKey, host string) bool {
-	normalized := strings.TrimPrefix(configKey, "https://")
-	normalized = strings.TrimPrefix(normalized, "http://")
-	normalized = strings.TrimSuffix(normalized, "/")
-	return normalized == host
+	return trimRegistryAddress(configKey) == host
 }
 
 // 解码 docker config 里的 base64 "user:password"。
@@ -125,22 +125,29 @@ func decodeDockerAuth(encoded string) (string, string, bool) {
 
 // 调用 docker-credential-<helper> get 读取凭证助手保存的用户名密码。
 // identity token（用户名为 <token>）无法用于 Basic Auth，按无凭证处理。
-func dockerCredentialHelper(helper, host string) registryCredentials {
-	cmd := exec.Command("docker-credential-"+helper, "get")
+func dockerCredentialHelper(ctx context.Context, helper, host string) (registryCredentials, error) {
+	const helperTimeout = 10 * time.Second
+	ctx, cancel := context.WithTimeout(ctx, helperTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "docker-credential-"+helper, "get")
+	cmd.WaitDelay = time.Second
 	cmd.Stdin = strings.NewReader(host)
 	output, err := cmd.Output()
+	if ctx.Err() != nil {
+		return registryCredentials{}, fmt.Errorf("读取 Docker 仓库凭证失败: %w", ctx.Err())
+	}
 	if err != nil {
-		return registryCredentials{}
+		return registryCredentials{}, nil
 	}
 	var payload struct {
 		Username string `json:"Username"`
 		Secret   string `json:"Secret"`
 	}
 	if err := json.Unmarshal(output, &payload); err != nil {
-		return registryCredentials{}
+		return registryCredentials{}, nil
 	}
 	if payload.Username == "" || payload.Username == "<token>" {
-		return registryCredentials{}
+		return registryCredentials{}, nil
 	}
-	return registryCredentials{username: payload.Username, password: payload.Secret}
+	return registryCredentials{username: payload.Username, password: payload.Secret}, nil
 }

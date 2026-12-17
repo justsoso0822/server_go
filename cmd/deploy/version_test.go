@@ -31,18 +31,21 @@ func TestTimestampVersion(t *testing.T) {
 func TestAutomaticLocalVersion(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		want := timestampVersion(time.Now())
-		got := getVersion(nil, "local")
+		got, err := resolveVersion("build", "local", "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
 		if got != want {
 			t.Fatalf("本地自动版本 %q，期望 %q", got, want)
 		}
 		// 模拟构建跨秒，后续推送和服务器部署仍显式复用第一次的版本。
 		time.Sleep(2 * time.Second)
-		if next := getVersion(nil, "local"); next == got {
+		if next, err := resolveVersion("deploy", "local", "local", ""); err != nil || next == got {
 			t.Fatal("后续构建未生成新的时间版本")
 		}
 		for _, env := range []string{"local", "test", "production"} {
 			for _, version := range []string{got, "2026-12-17-14-05-30"} {
-				if actual := getVersion(map[string]string{"version": version}, env); actual != version {
+				if actual, err := resolveVersion("deploy", env, "remote", version); err != nil || actual != version {
 					t.Fatalf("%s 显式版本被更改 %q", env, actual)
 				}
 			}
@@ -50,21 +53,16 @@ func TestAutomaticLocalVersion(t *testing.T) {
 	})
 }
 
-func TestMissingAndInvalidVersions(t *testing.T) {
+func TestMissingVersions(t *testing.T) {
 	for _, env := range []string{"local", "test", "production"} {
-		versions := []map[string]string{{"version": ""}, {"version": "2026-12-17-14:05:30"}, {"version": "latest"}}
-		if env != "local" {
-			versions = append(versions, nil)
-		}
-		for _, options := range versions {
-			t.Run(env+"/"+options["version"], func(t *testing.T) {
-				defer func() {
-					if recover() == nil {
-						t.Fatalf("不应接受版本 %v", options)
-					}
-				}()
-				getVersion(options, env)
-			})
+		for _, cmd := range []string{"build", "deploy", "rollback", "push"} {
+			for _, source := range []string{"local", "remote"} {
+				v, err := resolveVersion(cmd, env, source, "")
+				auto := env == "local" && (cmd == "build" || cmd == "deploy" && source == "local")
+				if (err == nil) != (auto || cmd == "push") || auto != validVersion(v) || cmd == "push" && v != "" {
+					t.Fatalf("%s %s %s 版本策略错误 %q %v", cmd, env, source, v, err)
+				}
+			}
 		}
 	}
 }
@@ -98,7 +96,7 @@ func TestStrictTimestampVersions(t *testing.T) {
 		{"2026-12-17-14-05-30\n", false},
 		{" 2026-12-17-14-05-30", false},
 		{"２０２６-12-17-14-05-30", false},
-		{"v1.0.2", false}, {"1.0.2", false}, {"latest", false}, {"", false},
+		{"bad:version", false}, {"2026-12-17-14-05-31\nAPP_ENV=test", false}, {"v1.0.2", false}, {"1.0.2", false}, {"latest", false}, {"", false},
 	} {
 		t.Run(tc.version, func(t *testing.T) {
 			if got := validVersion(tc.version); got != tc.valid {

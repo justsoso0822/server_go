@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"path/filepath"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -36,14 +36,21 @@ func simulate(t *testing.T, run func(*scenario)) {
 	synctest.Test(t, func(t *testing.T) {
 		s := &scenario{t: t, slots: map[string]string{"blue": "2026-12-17-14-05-31"}, active: "blue", gateway: true,
 			hash: strings.Repeat("a", 64), priority: 101, faults: map[string]int{}, replies: map[string]string{}}
-		s.cfg = deployment{executor: s, deployConfig: deployConfig{
+		s.cfg = deployment{runtimeContext: newRuntime(t.TempDir()), deployConfig: deployConfig{
 			AppName: "demo", Env: "test", Version: "2026-12-17-14-05-32", ImageSource: "remote", Registry: "example.invalid",
 			FileVars: map[string]string{"APP_CONFIG_FILE": "config.test.yaml"}, AppPort: "7001",
 			GatewayPublishedPort: "12345", TraefikComposeFile: "traefik.yaml", EnvFile: ".env.test",
 			// 避免让超时与轮询定时器在同一虚拟时刻触发。
 			HealthTimeout: 3200 * time.Millisecond, CutoverTimeout: 3200 * time.Millisecond, CutoverConfirmations: 3, DrainTimeout: 3200 * time.Millisecond,
 		}}
-		s.cfg.runtime = &runtimeContext{probeClient: &http.Client{Transport: s, Timeout: time.Second}}
+		s.cfg.executor = s
+		s.cfg.probeClient = &http.Client{Transport: s, Timeout: time.Second}
+		if err := os.MkdirAll(s.cfg.projectPath("manifest", "config"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(s.cfg.projectPath("manifest", "config", "config.test.yaml"), []byte("{}"), 0600); err != nil {
+			t.Fatal(err)
+		}
 		run(s)
 	})
 }
@@ -116,7 +123,17 @@ func (s *scenario) RoundTrip(req *http.Request) (*http.Response, error) {
 
 func colorOf(name string) string { return strings.TrimPrefix(strings.TrimPrefix(name, "demo-"), "id-") }
 
-func (s *scenario) output(ctx context.Context, a ...string) (string, error) {
+func (s *scenario) slotColor(id string) string {
+	s.t.Helper()
+	color, ok := strings.CutPrefix(id, "id-")
+	if !ok || !validColor(color) {
+		s.t.Fatalf("容器操作必须绑定 ID，实际 %q", id)
+	}
+	return color
+}
+
+func (s *scenario) read(ctx context.Context, call dockerCall) (string, error) {
+	a := call.args
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
@@ -137,6 +154,9 @@ func (s *scenario) output(ctx context.Context, a ...string) (string, error) {
 	case "inspect":
 		c := colorOf(last)
 		if slices.Contains(a, "{{.State.Health.Status}}") {
+			if c != "gateway" {
+				c = s.slotColor(last)
+			}
 			return s.reply("status."+c, "healthy")
 		}
 		labels := map[string]string{"com.docker.compose.project": "demo", "com.docker.compose.service": c}
@@ -148,6 +168,9 @@ func (s *scenario) output(ctx context.Context, a ...string) (string, error) {
 			if c != s.active {
 				p = 99
 			}
+			if s.count("up."+c) > 0 {
+				p = s.priority
+			}
 			labels["traefik.http.routers.demo-"+c+".priority"] = strconv.Itoa(p)
 		}
 		env := []string{"APP_ENV=test", "APP_CONFIG_FILE=config.test.yaml", "APP_VERSION=" + s.slots[c], "APP_PORT=7001", "APP_COLOR=" + c}
@@ -158,7 +181,7 @@ func (s *scenario) output(ctx context.Context, a ...string) (string, error) {
 		if slices.Contains(a, "--hash") {
 			return s.reply("hash", "traefik "+strings.Repeat("a", 64))
 		}
-		c := strings.TrimSuffix(filepath.Base(a[2]), ".yaml")
+		c := call.color
 		svc := map[string]any{
 			"container_name": "demo-" + c, "image": s.cfg.image(),
 			"environment": map[string]string{"APP_ENV": "test", "APP_PORT": "7001", "APP_CONFIG_FILE": "config.test.yaml", "APP_VERSION": s.cfg.Version, "APP_COLOR": c},
@@ -168,7 +191,7 @@ func (s *scenario) output(ctx context.Context, a ...string) (string, error) {
 		}
 		return s.reply("config."+c, jsonValue(map[string]any{"services": map[string]any{c: svc}}))
 	case "exec":
-		c := colorOf(a[1])
+		c := s.slotColor(a[1])
 		if a[2] == "test" {
 			return s.reply("marker."+c, "")
 		}
@@ -195,7 +218,8 @@ func (s *scenario) output(ctx context.Context, a ...string) (string, error) {
 	return "", nil
 }
 
-func (s *scenario) command(ctx context.Context, a ...string) error {
+func (s *scenario) write(ctx context.Context, call dockerCall) error {
+	a := call.args
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -205,8 +229,8 @@ func (s *scenario) command(ctx context.Context, a ...string) error {
 	case "rmi":
 		return s.record("rmi." + extractImageTag(a[1]))
 	case "compose":
-		c := strings.TrimSuffix(filepath.Base(a[2]), ".yaml")
-		if c == "traefik" {
+		c := call.color
+		if c == "" {
 			if err := s.record("gateway.up"); err != nil {
 				return err
 			}
@@ -214,23 +238,25 @@ func (s *scenario) command(ctx context.Context, a ...string) error {
 			s.gateway = true
 			return nil
 		}
-		switch a[5] {
-		case "pull":
+		switch {
+		case slices.Contains(a, "pull"):
 			return s.record("pull." + c)
-		case "up":
+		case slices.Contains(a, "up"):
 			if !slices.Contains(a, "--force-recreate") || !slices.Contains(a, "never") {
 				s.t.Fatal("必须重建预热实例，禁止隐式拉取")
 			}
 			if err := s.record("up." + c); err != nil {
 				return err
 			}
+			if !slices.Contains(call.env, "APP_COLOR="+c) || !slices.Contains(call.env, "RELEASE_PRIORITY="+strconv.Itoa(s.priority)) {
+				s.t.Fatal("启动参数与预检不一致")
+			}
+			delete(s.replies, "inspect."+c)
 			s.slots[c] = s.cfg.Version
 			return nil
-		case "rm":
-			return s.remove(c)
 		}
 	case "exec":
-		c := colorOf(a[1])
+		c := s.slotColor(a[1])
 		if a[2] == "touch" {
 			if err := s.record("open." + c); err != nil {
 				return err
@@ -246,15 +272,15 @@ func (s *scenario) command(ctx context.Context, a ...string) error {
 			return nil
 		}
 	case "stop":
-		return s.record("stop." + colorOf(a[1]))
+		return s.record("stop." + s.slotColor(a[1]))
 	case "rm":
 		if a[1] == "-f" {
-			if err := s.record("force." + colorOf(a[2])); err != nil {
+			if err := s.record("force." + s.slotColor(a[2])); err != nil {
 				return err
 			}
-			return s.remove(colorOf(a[2]))
+			return s.remove(s.slotColor(a[2]))
 		}
-		return s.remove(colorOf(a[1]))
+		return s.remove(s.slotColor(a[1]))
 	}
 	s.t.Fatalf("未预期的写操作 %q", a)
 	return nil

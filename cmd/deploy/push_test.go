@@ -14,7 +14,8 @@ type pushDocker struct {
 	calls  []string
 }
 
-func (d *pushDocker) command(ctx context.Context, args ...string) error {
+func (d *pushDocker) write(ctx context.Context, call dockerCall) error {
+	args := call.args
 	line := strings.Join(args, " ")
 	d.calls = append(d.calls, line)
 	if err := ctx.Err(); err != nil {
@@ -23,8 +24,9 @@ func (d *pushDocker) command(ctx context.Context, args ...string) error {
 	return d.fail[line]
 }
 
-func (d *pushDocker) output(ctx context.Context, args ...string) (string, error) {
-	if err := d.command(ctx, args...); err != nil {
+func (d *pushDocker) read(ctx context.Context, call dockerCall) (string, error) {
+	args := call.args
+	if err := d.write(ctx, call); err != nil {
 		return "", err
 	}
 	return d.images[args[len(args)-1]], nil
@@ -58,7 +60,7 @@ func TestPushImage(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			docker := &pushDocker{images: tc.images, fail: tc.fail}
-			cfg := deployment{executor: docker, deployConfig: deployConfig{Env: "test", AppName: "demo", Registry: "example.invalid/test", Version: "2026-12-17-14-05-31"}}
+			cfg := deployment{runtimeContext: runtimeContext{executor: docker}, deployConfig: deployConfig{Env: "test", AppName: "demo", Registry: "example.invalid/test", Version: "2026-12-17-14-05-31"}}
 			err := cfg.pushImage(t.Context(), tc.source)
 			if (err == nil) != (tc.errText == "") || (err != nil && !strings.Contains(err.Error(), tc.errText)) {
 				t.Fatalf("推送错误 %v，期望 %q", err, tc.errText)
@@ -71,7 +73,7 @@ func TestPushImage(t *testing.T) {
 	for i, step := range writes {
 		t.Run("写操作失败立即停止/"+step, func(t *testing.T) {
 			docker := &pushDocker{images: map[string]string{source: id}, fail: map[string]error{step: fault}}
-			cfg := deployment{executor: docker, deployConfig: deployConfig{Env: "test", AppName: "demo", Registry: "example.invalid/test", Version: "2026-12-17-14-05-31"}}
+			cfg := deployment{runtimeContext: runtimeContext{executor: docker}, deployConfig: deployConfig{Env: "test", AppName: "demo", Registry: "example.invalid/test", Version: "2026-12-17-14-05-31"}}
 			if err := cfg.pushImage(t.Context(), source); !errors.Is(err, fault) {
 				t.Fatalf("错误未保留 %v", err)
 			}
@@ -85,7 +87,7 @@ func TestPushImage(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 		docker := &pushDocker{images: map[string]string{source: id}}
-		cfg := deployment{executor: docker}
+		cfg := deployment{runtimeContext: runtimeContext{executor: docker}}
 		if err := cfg.pushImage(ctx, source); !errors.Is(err, context.Canceled) {
 			t.Fatalf("中断错误 %v", err)
 		}

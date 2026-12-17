@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -13,7 +15,8 @@ import (
 )
 
 // 运行真实命令分发与锁逻辑。PATH 只包含临时替身，任何时候都不允许访问真实仓库。
-func TestDockerCLISequence(t *testing.T) {
+func useDockerStub(t *testing.T) string {
+	t.Helper()
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "docker")
 	if runtime.GOOS == "windows" {
@@ -27,14 +30,18 @@ func TestDockerCLISequence(t *testing.T) {
 	if found, err := exec.LookPath("docker"); err != nil || found != bin {
 		t.Fatalf("未隔离 Docker 命令 %q %v", found, err)
 	}
-	saved := cliRuntime.probeClient
+	return bin
+}
+
+const cliEnv = "APP_ENV=local\nAPP_NAME=demo\nAPP_CONFIG_FILE=config.local.yaml\nIMAGE_REGISTRY=example.invalid/demo\nIMAGE_SOURCE=local\nGATEWAY_PUBLISHED_PORT=12345\n"
+
+func cliFixture(t *testing.T) (runtimeContext, *scenario) {
+	t.Helper()
+	dir := t.TempDir()
+	rt := newRuntime(dir)
 	gateway := &scenario{t: t, active: "blue", slots: map[string]string{"blue": "2026-12-17-14-05-31"}}
-	cliRuntime.probeClient = &http.Client{Transport: gateway}
-	t.Cleanup(func() { cliRuntime.probeClient = saved })
-	oldRoot, args := cliRuntime.root, os.Args
-	cliRuntime.root = dir
-	t.Cleanup(func() { cliRuntime.root = oldRoot; os.Args = args })
-	env := "APP_ENV=local\nAPP_NAME=demo\nAPP_CONFIG_FILE=config.local.yaml\nIMAGE_REGISTRY=example.invalid/demo\nIMAGE_SOURCE=local\nGATEWAY_PUBLISHED_PORT=12345\n"
+	rt.probeClient = &http.Client{Transport: gateway}
+	env := cliEnv
 	if err := os.WriteFile(filepath.Join(dir, ".env.local"), []byte(env), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -51,6 +58,13 @@ func TestDockerCLISequence(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(configDir, "config.local.yaml"), []byte("{}"), 0600); err != nil {
 		t.Fatal(err)
 	}
+
+	t.Setenv("HC_TEST_FAIL", "")
+	return rt, gateway
+}
+
+func TestDockerCLISequence(t *testing.T) {
+	useDockerStub(t)
 	const ref = "example.invalid/demo/demo:"
 	id := "sha256:" + strings.Repeat("a", 64)
 	const lookup = "image ls --quiet --no-trunc " + ref + "2026-12-17-14-05-31"
@@ -64,6 +78,7 @@ func TestDockerCLISequence(t *testing.T) {
 		{"push local", "读取最近本地构建记录失败", nil},
 		{"push test", "读取最近本地构建记录失败", nil},
 		{"push production", "读取最近本地构建记录失败", nil},
+		{"build test version=2026-12-17-14-05-31", "", []string{"build --build-arg APP_VERSION=2026-12-17-14-05-31"}},
 		{"build local", "", []string{"build --build-arg APP_VERSION="}},
 		{"build local version=2026-12-17-14-05-31", "", []string{"-t " + ref + "2026-12-17-14-05-31"}},
 		{"build local version=2026-12-17-14-05-31", "build", []string{"build --build-arg APP_VERSION=2026-12-17-14-05-31"}},
@@ -89,22 +104,33 @@ func TestDockerCLISequence(t *testing.T) {
 		{"stop-local-db", "stop mysql", []string{"stop mysql redis"}},
 	} {
 		t.Run(tc.cmd, func(t *testing.T) {
-			file := filepath.Join(dir, "calls.txt")
+			rt, gateway := cliFixture(t)
+			if len(tc.steps) > 0 && tc.steps[0] == inspect {
+				record := buildRecord{Version: "2026-12-17-14-05-31", Source: ref + "2026-12-17-14-05-31", ImageID: id, BuiltAt: time.Now().UTC()}
+				if err := rt.writeBuildRecord(record); err != nil {
+					t.Fatal(err)
+				}
+			}
+			file := rt.projectPath("calls.txt")
 			if err := os.WriteFile(file, nil, 0600); err != nil {
 				t.Fatal(err)
 			}
 			t.Setenv("HC_TEST_FAIL", tc.failure)
-			os.Args = append([]string{"deploy"}, strings.Fields(tc.cmd)...)
+
 			before := timestampVersion(time.Now())
-			failure := func() (result any) { defer func() { result = recover() }(); run(); return nil }()
+			failure := rt.run(t.Context(), strings.Fields(tc.cmd))
 			after := timestampVersion(time.Now())
-			if strings.HasPrefix(tc.cmd, "status") && gateway.count("route.blue") != 1 {
-				t.Fatal("状态查询未探测网关")
+			wantProbes := 0
+			if tc.cmd == "status local" {
+				wantProbes = 1
+			}
+			if gateway.count("route.blue") != wantProbes {
+				t.Fatal("网关探测次数错误", gateway.events)
 			}
 			if (failure == nil) != (tc.failure == "") {
 				t.Fatalf("运行结果 %v", failure)
 			}
-			if len(tc.steps) == 0 && !strings.Contains(fmt.Sprint(failure), tc.failure) {
+			if tc.failure != "" && !strings.Contains(fmt.Sprint(failure), tc.failure) {
 				t.Fatalf("预期拒绝原因 %q，实际 %v", tc.failure, failure)
 			}
 			data, err := os.ReadFile(file)
@@ -123,88 +149,139 @@ func TestDockerCLISequence(t *testing.T) {
 					t.Errorf("步骤 %d 应包含 %q，实际 %s", i, step, lines[i])
 				}
 			}
+			if strings.HasPrefix(tc.cmd, "build ") && tc.failure == "" {
+				if !strings.HasSuffix(lines[0], " .") || strings.Contains(lines[0], "--iidfile") != strings.HasPrefix(tc.cmd, "build local") {
+					t.Fatalf("构建上下文或镜像 ID 参数异常 %s", lines[0])
+				}
+			}
 			if tc.cmd == "build local" {
-				_, rest, ok := strings.Cut(lines[0], "APP_VERSION=")
-				if !ok {
-					t.Fatal("构建参数缺少版本")
-				}
-				version := strings.Fields(rest)[0]
-				if _, err := time.Parse(buildVersionTimeLayout, version); err != nil || version < before || version > after {
-					t.Fatalf("自动版本 %q 不在构建时间 %s 至 %s 内", version, before, after)
-				}
-				if !strings.Contains(lines[0], "-t "+ref+version+"") {
-					t.Fatalf("编译版本和镜像标签不一致 %s", lines[0])
-				}
-				record, err := readBuildRecord(deployConfig{AppName: "demo", Registry: "example.invalid/demo"})
-				if err != nil || record.Version != version || record.ImageID != id {
-					t.Fatalf("自动构建记录与构建结果不一致 %+v %v", record, err)
-				}
+				checkAutomaticBuild(t, rt, lines[0], before, after, ref, id)
 			}
 		})
 	}
-	t.Run("显式版本不依赖构建记录", func(t *testing.T) {
-		if err := os.WriteFile(filepath.Join(dir, buildRecordDirectory, "local.json"), []byte("损坏记录"), 0600); err != nil {
+}
+
+func checkAutomaticBuild(t *testing.T, rt runtimeContext, line, before, after, ref, id string) {
+	t.Helper()
+
+	_, rest, ok := strings.Cut(line, "APP_VERSION=")
+	if !ok {
+		t.Fatal("构建参数缺少版本")
+	}
+	version := strings.Fields(rest)[0]
+	if _, err := time.Parse(buildVersionTimeLayout, version); err != nil || version < before || version > after {
+		t.Fatalf("自动版本 %q 不在构建时间 %s 至 %s 内", version, before, after)
+	}
+	if !strings.Contains(line, "-t "+ref+version) {
+		t.Fatalf("编译版本和镜像标签不一致 %s", line)
+	}
+	record, err := rt.readBuildRecord(deployConfig{AppName: "demo", Registry: "example.invalid/demo"})
+	if err != nil || record.Version != version || record.ImageID != id {
+		t.Fatalf("自动构建记录与构建结果不一致 %+v %v", record, err)
+	}
+}
+
+func TestCLIConfigIsolation(t *testing.T) {
+	bin := useDockerStub(t)
+	t.Run("取消已启动的凭证助手", func(t *testing.T) {
+		helper := filepath.Join(filepath.Dir(bin), "docker-credential-fixture"+filepath.Ext(bin))
+		if err := os.Link(bin, helper); err != nil {
 			t.Fatal(err)
 		}
-		file := filepath.Join(dir, "calls.txt")
+		dir := t.TempDir()
+		marker := filepath.Join(dir, "started")
+		t.Setenv("HC_TEST_HELPER_STARTED", marker)
+		t.Setenv("DOCKER_CONFIG", dir)
+		t.Setenv("IMAGE_REGISTRY_USERNAME", "")
+		if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(`{"credsStore":"fixture"}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		result := make(chan error, 1)
+		go func() {
+			_, err := resolveRegistryCredentials(ctx, nil, "registry.invalid")
+			result <- err
+		}()
+		if err := poll(t.Context(), 4*time.Second, 10*time.Millisecond, func(context.Context) error { _, err := os.Stat(marker); return err }); err != nil {
+			t.Fatal(err)
+		}
+		cancel()
+		select {
+		case err := <-result:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("取消未传递到凭证助手 %v", err)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("凭证助手未及时退出")
+		}
+	})
+
+	t.Run("显式版本不依赖构建记录", func(t *testing.T) {
+		rt, _ := cliFixture(t)
+		if err := os.MkdirAll(filepath.Dir(rt.recordPath()), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(rt.recordPath(), []byte("损坏记录"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		file := rt.projectPath("calls.txt")
 		if err := os.WriteFile(file, nil, 0600); err != nil {
 			t.Fatal(err)
 		}
-		t.Setenv("HC_TEST_FAIL", "")
-		os.Args = []string{"deploy", "push", "test", "version=2026-12-17-14-05-31"}
-		run()
+		if err := rt.run(t.Context(), []string{"push", "test", "version=2026-12-17-14-05-31"}); err != nil {
+			t.Fatal(err)
+		}
 		if data, err := os.ReadFile(file); err != nil || !strings.Contains(string(data), "push example.invalid/test/demo:2026-12-17-14-05-31") {
 			t.Fatalf("显式版本推送未成功 %s %v", data, err)
 		}
 	})
-	t.Run("镜像命令不依赖部署参数", func(t *testing.T) {
-		originals := map[string][]byte{}
+	t.Run("镜像和本地数据库命令不依赖部署参数", func(t *testing.T) {
+		rt, _ := cliFixture(t)
 		for _, target := range []string{"local", "test", "production"} {
-			path := filepath.Join(dir, ".env."+target)
+			path := rt.projectPath(".env." + target)
 			data, err := os.ReadFile(path)
 			if err != nil {
 				t.Fatal(err)
 			}
-			originals[path] = data
+
 			// 仓库和应用名有效，部署专用参数故意错误。
 			data = append(data, []byte("DEPLOY_HEALTH_TIMEOUT_SECONDS=invalid\nTRAEFIK_DASHBOARD_ENABLED=invalid\nIMAGE_SOURCE=invalid\nAPP_CONFIG_FILE=wrong.yaml\n")...)
 			if err := os.WriteFile(path, data, 0600); err != nil {
 				t.Fatal(err)
 			}
 		}
-		t.Cleanup(func() {
-			for path, data := range originals {
-				if err := os.WriteFile(path, data, 0600); err != nil {
-					t.Error(err)
-				}
+		for _, args := range [][]string{{"build", "local", "version=2026-12-17-14-05-31"}, {"start-local-db"}, {"stop-local-db"}} {
+			if err := rt.run(t.Context(), args); err != nil {
+				t.Fatal(err)
 			}
-		})
-		t.Setenv("HC_TEST_FAIL", "")
-		os.Args = []string{"deploy", "build", "local", "version=2026-12-17-14-05-31"}
-		run()
+		}
 		for _, target := range []string{"local", "test", "production"} {
 			for _, explicit := range []bool{false, true} {
-				os.Args = []string{"deploy", "push", target}
+				args := []string{"push", target}
 				if explicit {
-					os.Args = append(os.Args, "version=2026-12-17-14-05-31")
+					args = append(args, "version=2026-12-17-14-05-31")
 				}
-				run()
+				if err := rt.run(t.Context(), args); err != nil {
+					t.Fatal(err)
+				}
 			}
-			if _, err := loadDeployConfig(target); err == nil {
+			settings, _ := findEnvironment(target)
+			if _, err := rt.loadDeployConfig(settings); err == nil {
 				t.Fatalf("%s 的部署配置错误未被识别", target)
 			}
 		}
 	})
 	t.Run("远程镜像部署缺少版本", func(t *testing.T) {
-		if err := os.WriteFile(filepath.Join(dir, ".env.local"), []byte(strings.ReplaceAll(env, "IMAGE_SOURCE=local", "IMAGE_SOURCE=remote")), 0600); err != nil {
+		rt, _ := cliFixture(t)
+		if err := os.WriteFile(rt.projectPath(".env.local"), []byte(strings.ReplaceAll(cliEnv, "IMAGE_SOURCE=local", "IMAGE_SOURCE=remote")), 0600); err != nil {
 			t.Fatal(err)
 		}
-		file := filepath.Join(dir, "calls.txt")
+		file := rt.projectPath("calls.txt")
 		if err := os.WriteFile(file, nil, 0600); err != nil {
 			t.Fatal(err)
 		}
-		os.Args = []string{"deploy", "deploy", "local"}
-		failure := func() (result any) { defer func() { result = recover() }(); run(); return nil }()
+		failure := rt.run(t.Context(), []string{"deploy", "local"})
 		if !strings.Contains(fmt.Sprint(failure), "local 使用远程镜像时必须指定 version") {
 			t.Fatalf("预期缺少版本时拒绝部署，实际 %v", failure)
 		}

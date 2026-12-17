@@ -58,9 +58,8 @@ func TestSplitImageRepository(t *testing.T) {
 		t.Fatalf("repository = %q, 期望 justsoso-test/server-go", repository)
 	}
 
-	// 未归一化的输入也应得到一致结果（兜底归一化）。
-	host, repository = splitImageRepository("https://ccr.ccs.tencentyun.com/justsoso-test/", "server-go")
-	if host != "ccr.ccs.tencentyun.com" || repository != "justsoso-test/server-go" {
-		t.Fatalf("兜底归一化失败: host=%q repository=%q", host, repository)
+	host, repository = splitImageRepository("localhost:5000", "demo")
+	if host != "localhost:5000" || repository != "demo" {
+		t.Fatal(host, repository)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -19,12 +20,23 @@ type buildRecord struct {
 }
 
 // 记录属于当前工作区的 local 构建。先写临时文件再替换，读取方只消费完整记录。
-func writeBuildRecord(record buildRecord) error {
-	dir := projectPath(buildRecordDirectory)
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return err
+func (rt runtimeContext) recordPath() string {
+	return rt.projectPath(buildRecordDirectory, "local.json")
+}
+
+func (rt runtimeContext) recordTemp(pattern string) (*os.File, error) {
+	if !filepath.IsAbs(rt.root) {
+		return nil, fmt.Errorf("构建记录需要项目根目录")
 	}
-	f, err := os.CreateTemp(dir, "record-*.tmp")
+	dir := filepath.Dir(rt.recordPath())
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return nil, err
+	}
+	return os.CreateTemp(dir, pattern)
+}
+
+func (rt runtimeContext) writeBuildRecord(record buildRecord) error {
+	f, err := rt.recordTemp("record-*.tmp")
 	if err != nil {
 		return err
 	}
@@ -36,12 +48,12 @@ func writeBuildRecord(record buildRecord) error {
 	if err != nil {
 		return err
 	}
-	return os.Rename(f.Name(), projectPath(buildRecordDirectory, "local.json"))
+	return os.Rename(f.Name(), rt.recordPath())
 }
 
-func readBuildRecord(local deployConfig) (buildRecord, error) {
+func (rt runtimeContext) readBuildRecord(local deployConfig) (buildRecord, error) {
 	var record buildRecord
-	path := projectPath(buildRecordDirectory, "local.json")
+	path := rt.recordPath()
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return record, fmt.Errorf("读取最近本地构建记录失败，请先执行 build local 或 deploy local，已有镜像也可显式指定 version: %w", err)
@@ -60,11 +72,7 @@ func readBuildRecord(local deployConfig) (buildRecord, error) {
 }
 
 func (cfg deployment) buildAndRecord(ctx context.Context, args []string) error {
-	dir := projectPath(buildRecordDirectory)
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return fmt.Errorf("准备本地构建记录目录失败: %w", err)
-	}
-	f, err := os.CreateTemp(dir, "image-*.iid")
+	f, err := cfg.recordTemp("image-*.iid")
 	if err != nil {
 		return fmt.Errorf("准备镜像 ID 文件失败: %w", err)
 	}
@@ -76,7 +84,7 @@ func (cfg deployment) buildAndRecord(ctx context.Context, args []string) error {
 	if err := os.Remove(f.Name()); err != nil {
 		return err
 	}
-	args = append(args[:len(args)-1], "--iidfile", f.Name(), args[len(args)-1])
+	args = append(args, "--iidfile", f.Name(), ".")
 	if err := cfg.command(ctx, args...); err != nil {
 		return err
 	}
@@ -88,7 +96,7 @@ func (cfg deployment) buildAndRecord(ctx context.Context, args []string) error {
 	if !validImageID(id) {
 		return fmt.Errorf("构建成功但镜像 ID %q 无效，未更新构建记录", id)
 	}
-	if err := writeBuildRecord(buildRecord{Version: cfg.Version, Source: cfg.image(), ImageID: id, BuiltAt: time.Now()}); err != nil {
+	if err := cfg.writeBuildRecord(buildRecord{Version: cfg.Version, Source: cfg.image(), ImageID: id, BuiltAt: time.Now()}); err != nil {
 		return fmt.Errorf("构建成功但保存本地构建记录失败: %w", err)
 	}
 	fmt.Printf("已记录本地构建 %s，可执行 push test 或 push production 复用此镜像\n", cfg.Version)

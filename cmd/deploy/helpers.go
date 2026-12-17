@@ -1,8 +1,11 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // 拼接完整镜像名：registry/image:tag。
@@ -35,11 +38,28 @@ func appContainerName(appName, color string) string {
 // 返回对立颜色：blue -> green, green -> blue。
 func oppositeColor(color string) string {
 	switch color {
-	case "blue":
-		return "green"
-	case "green":
-		return "blue"
+	case blue:
+		return green
+	case green:
+		return blue
 	default:
-		panic(fmt.Errorf("unknown deployment color: %s", color))
+		panic(fmt.Errorf("未知的部署颜色 %s", color))
 	}
+}
+
+func poll(ctx context.Context, timeout, interval time.Duration, check func(context.Context) error) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	var last error
+	for ctx.Err() == nil {
+		last = check(ctx)
+		if last == nil {
+			return ctx.Err()
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(interval):
+		}
+	}
+	return errors.Join(ctx.Err(), last)
 }

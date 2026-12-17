@@ -11,12 +11,9 @@ import (
 	"time"
 )
 
-func isolatedBuildRecord(t *testing.T) (deployConfig, buildRecord) {
+func isolatedBuildRecord(t *testing.T) (deployment, buildRecord) {
 	t.Helper()
-	old := cliRuntime.root
-	cliRuntime.root = t.TempDir()
-	t.Cleanup(func() { cliRuntime.root = old })
-	local := deployConfig{Env: "local", AppName: "demo", Registry: "example.invalid/local", Version: "2026-12-17-14-05-30"}
+	local := deployment{runtimeContext: newRuntime(t.TempDir()), deployConfig: deployConfig{Env: "local", AppName: "demo", Registry: "example.invalid/local", Version: "2026-12-17-14-05-30"}}
 	return local, buildRecord{Version: local.Version, Source: local.image(), ImageID: "sha256:" + strings.Repeat("a", 64), BuiltAt: time.Now().UTC()}
 }
 
@@ -40,10 +37,10 @@ func TestReadBuildRecord(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			local, record := isolatedBuildRecord(t)
 			tc.edit(&record)
-			if err := writeBuildRecord(record); err != nil {
+			if err := local.writeBuildRecord(record); err != nil {
 				t.Fatal(err)
 			}
-			got, err := readBuildRecord(local)
+			got, err := local.readBuildRecord(local.deployConfig)
 			if tc.want == "" {
 				if err != nil || got != record {
 					t.Fatalf("记录读取结果 %+v %v", got, err)
@@ -57,15 +54,16 @@ func TestReadBuildRecord(t *testing.T) {
 		t.Run(data, func(t *testing.T) {
 			local, _ := isolatedBuildRecord(t)
 			if data != "缺少文件" {
-				if err := os.MkdirAll(projectPath(buildRecordDirectory), 0700); err != nil {
+				if err := os.MkdirAll(local.projectPath(buildRecordDirectory), 0700); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.WriteFile(projectPath(buildRecordDirectory, "local.json"), []byte(data), 0600); err != nil {
+				if err := os.WriteFile(local.projectPath(buildRecordDirectory, "local.json"), []byte(data), 0600); err != nil {
 					t.Fatal(err)
 				}
 			}
-			cfg := deployment{deployConfig: local, executor: &pushDocker{}}
-			if err := cfg.pushLatestBuild(t.Context()); err == nil {
+			cfg := local
+			cfg.executor = &pushDocker{}
+			if err := cfg.pushLatestBuild(t.Context(), local.deployConfig); err == nil {
 				t.Fatal("无有效记录时不应推送")
 			}
 			if calls := cfg.executor.(*pushDocker).calls; len(calls) != 0 {
@@ -82,24 +80,25 @@ type buildRecordDocker struct {
 	buildErr error
 }
 
-func (d *buildRecordDocker) command(ctx context.Context, args ...string) error {
-	if err := d.pushDocker.command(ctx, args...); err != nil {
+func (d *buildRecordDocker) write(ctx context.Context, call dockerCall) error {
+	args := call.args
+	if err := d.pushDocker.write(ctx, call); err != nil {
 		return err
 	}
 	if d.buildErr != nil {
 		return d.buildErr
 	}
-	if i := slices.Index(args, "--iidfile"); i >= 0 && !d.skipIID {
+	i := slices.Index(args, "--iidfile")
+	if i < 0 || i+3 != len(args) || args[len(args)-1] != "." {
+		return errors.New("构建参数必须以 --iidfile 路径 . 结尾")
+	}
+	if !d.skipIID {
 		return os.WriteFile(args[i+1], []byte(d.id), 0600)
 	}
 	return nil
 }
 
 func TestBuildRecordsSuccessfulResultOnly(t *testing.T) {
-	local, original := isolatedBuildRecord(t)
-	if err := writeBuildRecord(original); err != nil {
-		t.Fatal(err)
-	}
 	for _, tc := range []struct {
 		name, id string
 		fail     bool
@@ -115,9 +114,15 @@ func TestBuildRecordsSuccessfulResultOnly(t *testing.T) {
 		{"再次构建成功替换记录", "sha256:" + strings.Repeat("c", 64), false, false, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			local, original := isolatedBuildRecord(t)
+			if err := local.writeBuildRecord(original); err != nil {
+				t.Fatal(err)
+			}
 			docker := &buildRecordDocker{id: tc.id, skipIID: tc.skipIID}
 			local.Version = "2026-12-17-14-05-32"
-			cfg := deployment{deployConfig: local, executor: docker}
+			cfg := local
+			cfg.executor = docker
 			ctx := t.Context()
 			if tc.name == "中断" {
 				var cancel context.CancelFunc
@@ -131,7 +136,7 @@ func TestBuildRecordsSuccessfulResultOnly(t *testing.T) {
 			if (err == nil) != (tc.wantErr == "") || err != nil && !strings.Contains(err.Error(), tc.wantErr) {
 				t.Fatalf("构建错误 %v，期望 %q", err, tc.wantErr)
 			}
-			got, readErr := readBuildRecord(local)
+			got, readErr := local.readBuildRecord(local.deployConfig)
 			if readErr != nil {
 				t.Fatal(readErr)
 			}
@@ -142,9 +147,8 @@ func TestBuildRecordsSuccessfulResultOnly(t *testing.T) {
 				if got.ImageID != tc.id || got.Version != "2026-12-17-14-05-32" || got.Source != local.image() {
 					t.Fatalf("未记录本次构建结果 %+v", got)
 				}
-				original = got
 			}
-			entries, err := os.ReadDir(projectPath(buildRecordDirectory))
+			entries, err := os.ReadDir(local.projectPath(buildRecordDirectory))
 			if err != nil || len(entries) != 1 || entries[0].Name() != "local.json" {
 				t.Fatalf("临时文件未清理 %v %v", entries, err)
 			}
@@ -155,39 +159,42 @@ func TestBuildRecordsSuccessfulResultOnly(t *testing.T) {
 func TestBuildRecordWriteFaults(t *testing.T) {
 	t.Run("目录不可用", func(t *testing.T) {
 		local, _ := isolatedBuildRecord(t)
-		if err := os.WriteFile(projectPath(buildRecordDirectory), []byte("blocked"), 0600); err != nil {
+		if err := os.WriteFile(local.projectPath(buildRecordDirectory), []byte("blocked"), 0600); err != nil {
 			t.Fatal(err)
 		}
 		docker := &buildRecordDocker{}
-		if err := (deployment{deployConfig: local, executor: docker}).buildImage(t.Context()); err == nil || len(docker.calls) != 0 {
+		local.executor = docker
+		if err := local.buildImage(t.Context()); err == nil || len(docker.calls) != 0 {
 			t.Fatalf("记录目录不可用时不应构建 %v %v", err, docker.calls)
 		}
 	})
 	t.Run("记录无法替换", func(t *testing.T) {
 		local, record := isolatedBuildRecord(t)
-		if err := os.MkdirAll(projectPath(buildRecordDirectory, "local.json"), 0700); err != nil {
+		if err := os.MkdirAll(local.projectPath(buildRecordDirectory, "local.json"), 0700); err != nil {
 			t.Fatal(err)
 		}
 		docker := &buildRecordDocker{id: record.ImageID}
-		if err := (deployment{deployConfig: local, executor: docker}).buildImage(t.Context()); err == nil || !strings.Contains(err.Error(), "保存本地构建记录失败") {
+		local.executor = docker
+		if err := local.buildImage(t.Context()); err == nil || !strings.Contains(err.Error(), "保存本地构建记录失败") {
 			t.Fatalf("记录写入失败应报错 %v", err)
 		}
-		entries, err := filepath.Glob(projectPath(buildRecordDirectory, "*.tmp"))
+		entries, err := filepath.Glob(local.projectPath(buildRecordDirectory, "*.tmp"))
 		if err != nil || len(entries) != 0 {
 			t.Fatalf("写入失败残留临时文件 %v %v", entries, err)
 		}
 	})
 	t.Run("其他环境构建不更新local记录", func(t *testing.T) {
 		local, original := isolatedBuildRecord(t)
-		if err := writeBuildRecord(original); err != nil {
+		if err := local.writeBuildRecord(original); err != nil {
 			t.Fatal(err)
 		}
 		other := local
 		other.Env, other.Version = "test", "v-other"
-		if err := (deployment{deployConfig: other, executor: &pushDocker{}}).buildImage(t.Context()); err != nil {
+		other.executor = &pushDocker{}
+		if err := other.buildImage(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		if got, err := readBuildRecord(local); err != nil || got != original {
+		if got, err := local.readBuildRecord(local.deployConfig); err != nil || got != original {
 			t.Fatalf("其他环境构建改变local记录 %+v %v", got, err)
 		}
 	})
@@ -197,12 +204,13 @@ func TestPushLatestBuild(t *testing.T) {
 	for _, outcome := range []string{"成功", "镜像已删除", "Docker查询失败", "镜像ID不符", "取消", "版本标签失败", "版本推送失败"} {
 		t.Run(outcome, func(t *testing.T) {
 			local, record := isolatedBuildRecord(t)
-			if err := writeBuildRecord(record); err != nil {
+			if err := local.writeBuildRecord(record); err != nil {
 				t.Fatal(err)
 			}
 			inspect := "image inspect --format {{.Id}} " + record.ImageID
 			docker := &pushDocker{images: map[string]string{record.ImageID: record.ImageID, record.Source: "sha256:" + strings.Repeat("b", 64)}, fail: map[string]error{}}
-			cfg := deployment{deployConfig: local, executor: docker}
+			cfg := local
+			cfg.executor = docker
 			target := local.image()
 			want := []string{inspect, "tag " + record.ImageID + " " + target, "push " + target}
 			ctx := t.Context()
@@ -226,7 +234,7 @@ func TestPushLatestBuild(t *testing.T) {
 				docker.fail[want[i]] = errors.New("模拟写入失败")
 				want = want[:i+1]
 			}
-			if err := cfg.pushLatestBuild(ctx); (err == nil) != (outcome == "成功") {
+			if err := cfg.pushLatestBuild(ctx, local.deployConfig); (err == nil) != (outcome == "成功") {
 				t.Fatalf("推送结果不符 %v", err)
 			}
 			if !slices.Equal(docker.calls, want) {
@@ -239,15 +247,16 @@ func TestPushLatestBuild(t *testing.T) {
 type replacedRecordDocker struct {
 	*pushDocker
 	next buildRecord
+	rt   runtimeContext
 }
 
-func (d replacedRecordDocker) output(ctx context.Context, args ...string) (string, error) {
-	out, err := d.pushDocker.output(ctx, args...)
+func (d replacedRecordDocker) read(ctx context.Context, call dockerCall) (string, error) {
+	out, err := d.pushDocker.read(ctx, call)
 	if err != nil {
 		return "", err
 	}
 	// 模拟推送查询镜像期间另一次 local 构建成功，原推送应继续使用已选定的版本。
-	if err := writeBuildRecord(d.next); err != nil {
+	if err := d.rt.writeBuildRecord(d.next); err != nil {
 		return "", err
 	}
 	return out, nil
@@ -255,15 +264,16 @@ func (d replacedRecordDocker) output(ctx context.Context, args ...string) (strin
 
 func TestPushKeepsSelectedBuild(t *testing.T) {
 	local, record := isolatedBuildRecord(t)
-	if err := writeBuildRecord(record); err != nil {
+	if err := local.writeBuildRecord(record); err != nil {
 		t.Fatal(err)
 	}
 	next := record
 	next.Version, next.ImageID = "2026-12-17-15-00-00", "sha256:"+strings.Repeat("b", 64)
 	next.Source = formatImageName(local.AppName, local.Registry, next.Version)
 	docker := &pushDocker{images: map[string]string{record.ImageID: record.ImageID}}
-	cfg := deployment{deployConfig: local, executor: replacedRecordDocker{docker, next}}
-	if err := cfg.pushLatestBuild(t.Context()); err != nil {
+	cfg := local
+	cfg.executor = replacedRecordDocker{docker, next, local.runtimeContext}
+	if err := cfg.pushLatestBuild(t.Context(), local.deployConfig); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{
@@ -274,7 +284,7 @@ func TestPushKeepsSelectedBuild(t *testing.T) {
 	if !slices.Equal(docker.calls, want) {
 		t.Fatalf("构建记录变化影响了本次推送 %v", docker.calls)
 	}
-	if got, err := readBuildRecord(local); err != nil || got != next {
+	if got, err := local.readBuildRecord(local.deployConfig); err != nil || got != next {
 		t.Fatalf("后续推送应读取新构建 %+v %v", got, err)
 	}
 }

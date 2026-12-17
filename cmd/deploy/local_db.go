@@ -1,35 +1,34 @@
 package main
 
 import (
+	"context"
 	"fmt"
 )
 
-// 启动本地开发用的 MySQL 和 Redis 容器。
-func startLocalDB() {
-	cfg := deployment{deployConfig: must(loadDeployConfig("local"))}
-	fmt.Println("Starting local database services...")
-	ctx, done := beginOperation(cfg.Env)
-	defer done()
-	if err := cfg.command(ctx, "compose", "-f", cfg.LocalDBComposeFile, "--env-file", cfg.EnvFile, "up", "-d"); err != nil {
-		panic(err)
+func (rt runtimeContext) localDB(ctx context.Context, start bool) error {
+	envFile := rt.projectPath(".env.local")
+	vars, err := loadEnv(envFile)
+	if err != nil {
+		return err
 	}
-
-	fmt.Println("Local database services started:")
-	fmt.Println("  MySQL: 127.0.0.1:" + resolveConfig(cfg.FileVars, "LOCAL_MYSQL_PORT", "330"))
-	fmt.Println("  Redis: 127.0.0.1:" + resolveConfig(cfg.FileVars, "LOCAL_REDIS_PORT", "637"))
-	fmt.Println("")
-	fmt.Println("You can now run the application with:")
-	fmt.Println("  go run main.go")
-}
-
-// 停止本地开发数据库容器。
-func stopLocalDB() {
-	cfg := deployment{deployConfig: must(loadDeployConfig("local"))}
-	fmt.Println("Stopping local database services...")
-	ctx, done := beginOperation(cfg.Env)
-	defer done()
-	if err := cfg.command(ctx, "compose", "-f", cfg.LocalDBComposeFile, "--env-file", cfg.EnvFile, "stop", "mysql", "redis"); err != nil {
-		panic(err)
+	file := rt.projectPath(resolveConfig(vars, "LOCAL_DB_COMPOSE_FILE", defaultLocalDBComposeFile))
+	name := resolveConfig(vars, "APP_NAME", defaultAppName)
+	op := []string{"stop", "mysql", "redis"}
+	if start {
+		op = []string{"up", "-d"}
 	}
-	fmt.Println("Local database services stopped")
+	values := map[string]string{"APP_NAME": name, "COMPOSE_PROJECT_NAME": name, "COMPOSE_IGNORE_ORPHANS": "true"}
+	call := composeCall(envFile, []string{file}, vars, values, op...)
+	if err := rt.docker().write(ctx, call); err != nil {
+		return err
+	}
+	if !start {
+		fmt.Println("本地数据库已停止")
+		return nil
+	}
+	fmt.Println("本地数据库已启动")
+	fmt.Println("  MySQL: 127.0.0.1:" + resolveConfig(vars, "LOCAL_MYSQL_PORT", "330"))
+	fmt.Println("  Redis: 127.0.0.1:" + resolveConfig(vars, "LOCAL_REDIS_PORT", "637"))
+	fmt.Println("执行 go run main.go 启动应用")
+	return nil
 }

@@ -1,50 +1,42 @@
 package main
 
 import (
+	"context"
 	"fmt"
 )
 
-// 构建带时间标签的 Docker 镜像。
-func build() {
-	env, options := parseArgs()
-	cfg := deployment{deployConfig: must(loadBuildConfig(env)), runtime: &cliRuntime}
-	cfg.Version = getVersion(options, env)
-
-	ctx, done := beginOperation(cfg.Env)
-	defer done()
-
-	fmt.Printf("Building for environment: %s with version: %s\n", env, cfg.Version)
+func (cfg deployment) build(ctx context.Context) error {
+	fmt.Printf("正在构建 %s 环境镜像，版本 %s\n", cfg.Env, cfg.Version)
 	if err := cfg.buildImage(ctx); err != nil {
-		panic(err)
+		return err
 	}
-	fmt.Printf("Build completed: %s\n", formatImageName(cfg.AppName, cfg.Registry, cfg.Version))
+	fmt.Printf("构建完成 %s\n", cfg.image())
+	return nil
 }
 
-// 自动为本地构建的同版本镜像添加目标仓库标签并推送。
-func push() {
-	env, options := parseArgs()
-	cfg := deployment{deployConfig: must(loadImageConfig(env))}
-	if _, explicit := options["version"]; explicit {
-		cfg.Version = getVersion(options, env)
-	}
-
-	ctx, done := beginOperation(cfg.Env)
-	defer done()
-
-	if cfg.Version == "" {
-		if err := cfg.pushLatestBuild(ctx); err != nil {
-			panic(err)
+func (cfg deployment) push(ctx context.Context) error {
+	local := cfg.deployConfig
+	if cfg.Env != "local" {
+		var err error
+		local, err = cfg.loadImageConfig(localEnvironment)
+		if err != nil {
+			return err
 		}
-		return
 	}
+	if cfg.Version == "" {
+		return cfg.pushLatestBuild(ctx, local)
+	}
+	local.Version = cfg.Version
+	return cfg.pushImage(ctx, local.image())
+}
 
-	source := cfg.image()
-	if env != "local" {
-		local := must(loadImageConfig("local"))
-		local.Version = cfg.Version
-		source = local.image()
+func (cfg deployment) deploy(ctx context.Context) error {
+	if err := cfg.release(ctx); err != nil {
+		return err
 	}
-	if err := cfg.pushImage(ctx, source); err != nil {
-		panic(err)
+	fmt.Printf("发布成功 %s %s，网关 http://localhost:%s\n", cfg.Env, cfg.Version, cfg.GatewayPublishedPort)
+	if ctx.Err() == nil {
+		cfg.cleanupOldImages(ctx)
 	}
+	return nil
 }

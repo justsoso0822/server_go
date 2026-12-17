@@ -3,57 +3,93 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 )
 
+type dockerCall struct {
+	args  []string
+	env   []string
+	color string
+}
+
 type dockerExecutor interface {
-	command(context.Context, ...string) error
-	output(context.Context, ...string) (string, error)
+	write(context.Context, dockerCall) error
+	read(context.Context, dockerCall) (string, error)
 }
 
-func (cfg deployment) docker(ctx context.Context, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, "docker", args...)
-	cmd.Dir = cfg.runtimeContext().root
-	if args[0] == "compose" {
-		color := ""
-		if len(args) > 2 {
-			color = strings.TrimSuffix(filepath.Base(args[2]), ".yaml")
-		}
-		if color == "blue" || color == "green" {
-			cmd.Env = cfg.composeEnv(os.Environ(), color)
-		} else {
-			cmd.Env = cfg.composeEnv(os.Environ())
-		}
+func (rt runtimeContext) docker() dockerExecutor {
+	if rt.executor != nil {
+		return rt.executor
 	}
-	return cmd
+	return dockerCLI{root: rt.root}
 }
 
-func (cfg deployment) command(ctx context.Context, args ...string) error {
-	if cfg.executor != nil {
-		return cfg.executor.command(ctx, args...)
+func (rt runtimeContext) command(ctx context.Context, args ...string) error {
+	return rt.docker().write(ctx, dockerCall{args: args})
+}
+
+func (rt runtimeContext) output(ctx context.Context, args ...string) (string, error) {
+	return rt.read(ctx, dockerCall{args: args})
+}
+
+func (rt runtimeContext) read(ctx context.Context, call dockerCall) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, dockerReadTimeout)
+	defer cancel()
+	return rt.docker().read(ctx, call)
+}
+
+type dockerCLI struct{ root string }
+
+func (d dockerCLI) command(ctx context.Context, call dockerCall) (*exec.Cmd, error) {
+	if !filepath.IsAbs(d.root) {
+		return nil, fmt.Errorf("Docker 工作目录必须为绝对路径")
 	}
-	cmd := cfg.docker(context.WithoutCancel(ctx), args...)
+	cmd := exec.CommandContext(ctx, "docker", call.args...)
+	cmd.Dir, cmd.Env = d.root, call.env
+	return cmd, nil
+}
+
+func (d dockerCLI) write(ctx context.Context, call dockerCall) error {
+	cmd, err := d.command(context.WithoutCancel(ctx), call)
+	if err != nil {
+		return err
+	}
 	if err := runWrite(ctx, cmd); err != nil {
-		return fmt.Errorf("docker %s: %w", strings.Join(args, " "), err)
+		// 构建参数可能包含私有代理地址，失败时不要把完整命令写入日志。
+		if call.args[0] == "build" {
+			return fmt.Errorf("docker build 失败: %w", err)
+		}
+		return fmt.Errorf("docker %s: %w", strings.Join(call.args, " "), err)
 	}
 	return nil
 }
 
-func (cfg deployment) output(ctx context.Context, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, defaultGetOutputTimeout)
-	defer cancel()
-	if cfg.executor != nil {
-		return cfg.executor.output(ctx, args...)
+func (d dockerCLI) read(ctx context.Context, call dockerCall) (string, error) {
+	cmd, err := d.command(ctx, call)
+	if err != nil {
+		return "", err
 	}
-	out, err := cfg.docker(ctx, args...).Output()
+	out, err := cmd.Output()
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
 	if err != nil {
-		return "", fmt.Errorf("docker %s: %w", strings.Join(args, " "), err)
+		return "", fmt.Errorf("docker %s: %w", strings.Join(call.args, " "), err)
 	}
 	return strings.TrimSpace(string(out)), nil
+}
+
+// 使用管道转发输出，避免只等到 docker.exe 退出就丢下仍持有输出句柄的插件。
+func runWrite(ctx context.Context, cmd *exec.Cmd) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	isolateCommand(cmd)
+	cmd.Stdout = struct{ io.Writer }{os.Stdout}
+	cmd.Stderr = struct{ io.Writer }{os.Stderr}
+	return cmd.Run()
 }

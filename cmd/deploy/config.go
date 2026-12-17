@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"os"
 	"regexp"
@@ -53,23 +54,23 @@ type deployConfig struct {
 	Dockerfile string
 	// blue / green 应用 compose 文件所在目录
 	ComposeDir string
-	// 本地 MySQL / Redis 的 compose 文件路径
-	LocalDBComposeFile string
+	// Docker 停止容器的宽限期，覆盖排水和应用退出时间。
+	StopGraceSeconds int
+	// 构建时传入 Dockerfile 的 Go 模块参数。
+	GoProxy, GoSumDB, GoPrivate string
 	// 网关配置与现有网关不一致时，是否强制替换网关（命令行 -f）
 	ForceGatewayReplacement bool
 }
 
 // 镜像命令只读取仓库与应用标识，避免依赖网关和排水配置。
-func loadImageConfig(env string) (deployConfig, error) {
-	if _, ok := registryByEnv[env]; !ok {
-		return deployConfig{}, fmt.Errorf("未知环境 %q", env)
-	}
-	envFile := projectPath(".env." + env)
+func (rt runtimeContext) loadImageConfig(settings environment) (deployConfig, error) {
+	env := settings.name
+	envFile := rt.projectPath(".env." + env)
 	vars, err := loadEnv(envFile)
 	if err != nil {
 		return deployConfig{}, err
 	}
-	registry, err := registryConfig(vars, env)
+	registry, err := registryConfig(vars, settings)
 	if err != nil {
 		return deployConfig{}, err
 	}
@@ -77,18 +78,22 @@ func loadImageConfig(env string) (deployConfig, error) {
 		AppName: resolveConfig(vars, "APP_NAME", defaultAppName), Registry: registry}, nil
 }
 
-func loadBuildConfig(env string) (deployConfig, error) {
-	cfg, err := loadImageConfig(env)
+func (rt runtimeContext) loadBuildConfig(settings environment) (deployConfig, error) {
+	cfg, err := rt.loadImageConfig(settings)
 	if err != nil {
 		return cfg, err
 	}
 	cfg.AppPort = resolveConfig(cfg.FileVars, "APP_PORT", defaultAppPort)
-	cfg.Dockerfile = projectPath(resolveConfig(cfg.FileVars, "DOCKERFILE", defaultDockerfile))
+	cfg.GoProxy = resolveConfig(cfg.FileVars, "GOPROXY", defaultGoProxy)
+	cfg.GoSumDB = resolveConfig(cfg.FileVars, "GOSUMDB", defaultGoSumDB)
+	cfg.GoPrivate = resolveConfig(cfg.FileVars, "GOPRIVATE", defaultGoPrivate)
+	cfg.Dockerfile = rt.projectPath(resolveConfig(cfg.FileVars, "DOCKERFILE", defaultDockerfile))
 	return cfg, nil
 }
 
-func loadDeployConfig(env string) (deployConfig, error) {
-	cfg, err := loadBuildConfig(env)
+func (rt runtimeContext) loadDeployConfig(settings environment) (deployConfig, error) {
+	env := settings.name
+	cfg, err := rt.loadBuildConfig(settings)
 	if err != nil {
 		return cfg, err
 	}
@@ -114,7 +119,7 @@ func loadDeployConfig(env string) (deployConfig, error) {
 	}{
 		{"DEPLOY_HEALTH_TIMEOUT_SECONDS", defaultHealthTimeoutSeconds, &cfg.HealthTimeout},
 		{"DEPLOY_CUTOVER_TIMEOUT_SECONDS", defaultCutoverTimeoutSeconds, &cfg.CutoverTimeout},
-		{"DEPLOY_DRAIN_TIMEOUT_SECONDS", defaultDrainTimeoutSeconds, &cfg.DrainTimeout},
+		{"DEPLOY_DRAIN_TIMEOUT_SECONDS", settings.drainSeconds, &cfg.DrainTimeout},
 	} {
 		value, err := intConfig(vars, setting.key, setting.fallback)
 		if err != nil {
@@ -134,10 +139,11 @@ func loadDeployConfig(env string) (deployConfig, error) {
 	if err != nil {
 		return cfg, err
 	}
-	cfg.TraefikComposeFile = projectPath(resolveConfig(vars, "TRAEFIK_COMPOSE_FILE", defaultTraefikComposeFile))
-	cfg.TraefikDashboardFile = projectPath(resolveConfig(vars, "TRAEFIK_DASHBOARD_COMPOSE_FILE", defaultTraefikDashboardFile))
-	cfg.ComposeDir = projectPath(resolveConfig(vars, "COMPOSE_DIR", defaultComposeDir))
-	cfg.LocalDBComposeFile = projectPath(resolveConfig(vars, "LOCAL_DB_COMPOSE_FILE", defaultLocalDBComposeFile))
+	cfg.TraefikComposeFile = rt.projectPath(resolveConfig(vars, "TRAEFIK_COMPOSE_FILE", defaultTraefikComposeFile))
+	cfg.TraefikDashboardFile = rt.projectPath(resolveConfig(vars, "TRAEFIK_DASHBOARD_COMPOSE_FILE", defaultTraefikDashboardFile))
+	cfg.ComposeDir = rt.projectPath(resolveConfig(vars, "COMPOSE_DIR", defaultComposeDir))
+	const stopMarginSeconds = 5
+	cfg.StopGraceSeconds = max(settings.drainSeconds, int(cfg.DrainTimeout/time.Second)) + stopMarginSeconds
 	return cfg, nil
 }
 
@@ -145,6 +151,16 @@ func loadDeployConfig(env string) (deployConfig, error) {
 // host 允许大小写字母、数字、点和中划线，可带端口；路径（命名空间）必须是小写
 // 字母数字，分隔符只允许 . _ - 且不能连续或出现在首尾。
 var registryPattern = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9._-]*[a-zA-Z0-9])?(?::[0-9]+)?(?:/[a-z0-9]+(?:[._-][a-z0-9]+)*)*$`)
+
+func trimRegistryAddress(raw string) string {
+	addr := strings.TrimSpace(raw)
+	if host, ok := strings.CutPrefix(addr, "https://"); ok {
+		addr = host
+	} else {
+		addr = strings.TrimPrefix(addr, "http://")
+	}
+	return strings.TrimRight(addr, "/")
+}
 
 // normalizeRegistry 归一化并校验 IMAGE_REGISTRY：
 //   - 去掉首尾空白、http(s):// 前缀以及结尾多余的 /；
@@ -154,10 +170,7 @@ var registryPattern = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9._-]*[a-zA-Z0-9
 // build / push / release / tags 全部复用同一份结果，避免出现
 // “tags 能用、build 报 invalid reference format” 的行为分裂。
 func normalizeRegistry(raw string) (string, error) {
-	normalized := strings.TrimSpace(raw)
-	normalized = strings.TrimPrefix(normalized, "https://")
-	normalized = strings.TrimPrefix(normalized, "http://")
-	normalized = strings.TrimRight(normalized, "/")
+	normalized := trimRegistryAddress(raw)
 
 	if normalized == "" {
 		return "", fmt.Errorf("不能为空")
@@ -169,15 +182,11 @@ func normalizeRegistry(raw string) (string, error) {
 }
 
 // registryConfig 返回所有镜像命令共用的仓库配置。
-func registryConfig(vars map[string]string, env string) (string, error) {
-	fallback, ok := registryByEnv[env]
-	if !ok {
-		return "", fmt.Errorf("未知环境 %q", env)
-	}
-	raw := resolveConfig(vars, "IMAGE_REGISTRY", fallback)
+func registryConfig(vars map[string]string, env environment) (string, error) {
+	raw := resolveConfig(vars, "IMAGE_REGISTRY", env.registry)
 	registry, err := normalizeRegistry(raw)
 	if err != nil {
-		return "", fmt.Errorf("invalid IMAGE_REGISTRY=%q in .env.%s, %w", raw, env, err)
+		return "", fmt.Errorf(".env.%s 的 IMAGE_REGISTRY=%q 无效，%w", env.name, raw, err)
 	}
 	return registry, nil
 }
@@ -189,7 +198,7 @@ func imageSourceConfig(fileVars map[string]string) (string, error) {
 	case "local", "remote":
 		return value, nil
 	default:
-		return "", fmt.Errorf("invalid IMAGE_SOURCE=%q, expected local or remote", value)
+		return "", fmt.Errorf("IMAGE_SOURCE=%q 无效，只能使用 local 或 remote", value)
 	}
 }
 
@@ -212,7 +221,7 @@ func intConfig(vars map[string]string, key string, fallback int) (int, error) {
 	}
 	parsed, err := strconv.Atoi(value)
 	if err != nil || parsed <= 0 {
-		return 0, fmt.Errorf("invalid %s=%q, expected positive integer", key, value)
+		return 0, fmt.Errorf("%s=%q 无效，必须为正整数", key, value)
 	}
 	return parsed, nil
 }
@@ -232,7 +241,7 @@ func boolConfig(vars map[string]string, key string, fallback bool) (bool, error)
 	case "no", "off":
 		return false, nil
 	default:
-		return false, fmt.Errorf("invalid %s=%q, expected boolean", key, value)
+		return false, fmt.Errorf("%s=%q 无效，必须为布尔值", key, value)
 	}
 }
 
@@ -241,7 +250,7 @@ func loadEnv(envFile string) (map[string]string, error) {
 	env := make(map[string]string)
 	file, err := os.Open(envFile)
 	if err != nil {
-		return nil, fmt.Errorf("open env file %s: %w", envFile, err)
+		return nil, fmt.Errorf("打开环境文件 %s 失败: %w", envFile, err)
 	}
 	defer file.Close()
 
@@ -258,7 +267,7 @@ func loadEnv(envFile string) (map[string]string, error) {
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("failed to read env file %s: %w", envFile, err)
+		return nil, fmt.Errorf("读取环境文件 %s 失败: %w", envFile, err)
 	}
 	return env, nil
 }
@@ -279,11 +288,12 @@ func cleanEnvValue(value string) string {
 }
 
 // status 未指定环境时，只读取已有文件中的应用名。
-func getAppName() (string, error) {
-	for _, env := range []string{"local", "test", "production"} {
-		file := projectPath(".env." + env)
+func (rt runtimeContext) getAppName() (string, error) {
+	for _, settings := range environments {
+		env := settings.name
+		file := rt.projectPath(".env." + env)
 		vars, err := loadEnv(file)
-		if os.IsNotExist(err) {
+		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 		if err != nil {

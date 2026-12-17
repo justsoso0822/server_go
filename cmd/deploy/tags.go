@@ -1,50 +1,44 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 )
 
 // 列出远程镜像仓库中该环境的全部 tag，用于部署前确认可用的版本号。
 // 仓库地址来自 .env.<env> 的 IMAGE_REGISTRY，镜像名来自 APP_NAME。
-func listTags() {
-	env, _ := parseArgs()
-	cfg := must(loadImageConfig(env))
-	envVars, appName, registry := cfg.FileVars, cfg.AppName, cfg.Registry
-	host, repository := splitImageRepository(registry, appName)
-
-	fmt.Printf("=== Image Tags ===\n")
-	fmt.Printf("Environment: %s\n", env)
-	fmt.Printf("Repository: %s/%s\n\n", registry, appName)
-
-	creds := resolveRegistryCredentials(envVars, host)
-	imageTags, err := cliRuntime.fetchRegistryTags(host, repository, creds)
+func (cfg deployment) listTags(ctx context.Context) error {
+	// 包括凭证助手、令牌交换及所有分页，避免持续翻页无限等待。
+	const queryTimeout = time.Minute
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
+	defer cancel()
+	host, repository := splitImageRepository(cfg.Registry, cfg.AppName)
+	fmt.Printf("环境 %s，镜像仓库 %s/%s\n", cfg.Env, cfg.Registry, cfg.AppName)
+	creds, err := resolveRegistryCredentials(ctx, cfg.FileVars, host)
 	if err != nil {
-		panic(err)
+		return err
 	}
-	if len(imageTags) == 0 {
-		fmt.Println("No tags found")
-		return
+	tags, err := cfg.fetchRegistryTags(ctx, host, repository, creds)
+	if err != nil {
+		return err
 	}
-
-	sortImageTags(imageTags)
-	fmt.Printf("Tags (%d):\n", len(imageTags))
-	for _, tag := range imageTags {
+	if len(tags) == 0 {
+		fmt.Println("未找到标签")
+		return nil
+	}
+	sortImageTags(tags)
+	fmt.Printf("共 %d 个标签\n", len(tags))
+	for _, tag := range tags {
 		fmt.Printf("  %s\n", tag)
 	}
+	return nil
 }
 
-// 把 registry 和镜像名拆成 Registry API 需要的 host 与 repository。
-// 例如 ccr.ccs.tencentyun.com/justsoso-test + server-go
-// -> host=ccr.ccs.tencentyun.com, repository=justsoso-test/server-go。
-//
-// registry 正常情况下已由 registryConfig 归一化，这里再兜底一次，
-// 确保与 build / push 使用完全相同的地址语义。
+// registry 已由配置层归一化并校验。
 func splitImageRepository(registry, appName string) (string, string) {
-	if normalized, err := normalizeRegistry(registry); err == nil {
-		registry = normalized
-	}
 	host, namespace, _ := strings.Cut(registry, "/")
 	if namespace == "" {
 		return host, appName

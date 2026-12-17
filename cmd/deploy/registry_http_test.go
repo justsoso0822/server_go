@@ -1,8 +1,10 @@
 package main
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -22,10 +24,10 @@ func TestRegistryHTTP(t *testing.T) {
 		want    int
 		failure string
 	}{
-		{"匿名空仓库", 0, ""}, {"授权分页", registryTagsPageSize + 1, ""}, {"拒绝令牌", 0, "authentication rejected"},
-		{"令牌为空", 0, "empty token"}, {"令牌损坏", 0, "parse registry token"}, {"二次拒绝", 0, "authentication failed"},
-		{"无认证地址", 0, "realm"}, {"不支持的认证", 0, "only Bearer"}, {"仓库不存在", 0, "NAME_UNKNOWN"},
-		{"服务异常", 0, "HTTP 503"}, {"响应损坏", 0, "parse tags response"},
+		{"匿名空仓库", 0, ""}, {"授权分页", registryTagsPageSize + 1, ""}, {"拒绝令牌", 0, "拒绝认证"},
+		{"令牌为空", 0, "空令牌"}, {"令牌损坏", 0, "解析仓库令牌"}, {"二次拒绝", 0, "认证失败"},
+		{"无认证地址", 0, "realm"}, {"不支持的认证", 0, "仅支持 Bearer"}, {"仓库不存在", 0, "NAME_UNKNOWN"},
+		{"服务异常", 0, "HTTP 503"}, {"响应损坏", 0, "/team/app 的标签响应失败"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -95,7 +97,7 @@ func TestRegistryHTTP(t *testing.T) {
 			defer server.Close()
 			runtime := runtimeContext{registryClient: server.Client()}
 			runtime.registryClient.Timeout = 3 * time.Second
-			tags, err := runtime.fetchRegistryTags(strings.TrimPrefix(server.URL, "https://"), "team/app", registryCredentials{"fixture", "demo"})
+			tags, err := runtime.fetchRegistryTags(t.Context(), strings.TrimPrefix(server.URL, "https://"), "team/app", registryCredentials{"fixture", "demo"})
 			if len(tags) != tc.want || (tc.failure == "" && err != nil) || (tc.failure != "" && (err == nil || !strings.Contains(err.Error(), tc.failure))) {
 				t.Fatalf("返回 %d 个标签，错误 %v", len(tags), err)
 			}
@@ -118,7 +120,7 @@ func TestRegistryLoginSources(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(raw), 0600); err != nil {
 			t.Fatal(err)
 		}
-		if got := resolveRegistryCredentials(nil, host); got != want {
+		if got, err := resolveRegistryCredentials(t.Context(), nil, host); err != nil || got != want {
 			t.Fatal("Docker 模拟凭证匹配错误")
 		}
 	}
@@ -135,13 +137,15 @@ func TestRegistryLoginSources(t *testing.T) {
 	}
 	t.Setenv("IMAGE_REGISTRY_USERNAME", "env")
 	t.Setenv("IMAGE_REGISTRY_PASSWORD", "pwd")
-	if resolveRegistryCredentials(nil, host) != (registryCredentials{"env", "pwd"}) ||
-		resolveRegistryCredentials(map[string]string{"IMAGE_REGISTRY_USERNAME": "file", "IMAGE_REGISTRY_PASSWORD": "pwd"}, host) != (registryCredentials{"file", "pwd"}) {
+	fromEnv, err := resolveRegistryCredentials(t.Context(), nil, host)
+	fromFile, fileErr := resolveRegistryCredentials(t.Context(), map[string]string{"IMAGE_REGISTRY_USERNAME": "file", "IMAGE_REGISTRY_PASSWORD": "pwd"}, host)
+	if err != nil || fileErr != nil || fromEnv != (registryCredentials{"env", "pwd"}) || fromFile != (registryCredentials{"file", "pwd"}) {
 		t.Fatal("仓库凭证优先级有误")
 	}
 }
 
 func TestListTagsCLI(t *testing.T) {
+	t.Parallel()
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v2/team/demo/tags/list" {
 			t.Error("查询仓库路径错误", r.URL.Path)
@@ -150,14 +154,15 @@ func TestListTagsCLI(t *testing.T) {
 	}))
 	defer server.Close()
 	dir := t.TempDir()
-	oldRoot, args, oldClient := cliRuntime.root, os.Args, cliRuntime.registryClient
-	defer func() { cliRuntime.root, os.Args, cliRuntime.registryClient = oldRoot, args, oldClient }()
-	cliRuntime.root, os.Args, cliRuntime.registryClient = dir, []string{"deploy", "tags", "test"}, server.Client()
+	rt := newRuntime(dir)
+	rt.registryClient = server.Client()
 	env := "APP_NAME=demo\nIMAGE_REGISTRY=" + server.URL + "/team\nIMAGE_REGISTRY_USERNAME=fixture\nIMAGE_REGISTRY_PASSWORD=demo\n"
 	if err := os.WriteFile(filepath.Join(dir, ".env.test"), []byte(env), 0600); err != nil {
 		t.Fatal(err)
 	}
-	run()
+	if err := rt.run(t.Context(), []string{"tags", "test"}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestRegistryTagOrder(t *testing.T) {
@@ -175,5 +180,39 @@ func TestRegistryTagOrder(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestRegistryCancellation(t *testing.T) {
+	for _, token := range []bool{false, true} {
+		t.Run(fmt.Sprintf("令牌交换=%t", token), func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if token && r.URL.Path != "/token" {
+					w.Header().Set("WWW-Authenticate", fmt.Sprintf("Bearer realm=\"https://%s/token\"", r.Host))
+					w.WriteHeader(http.StatusUnauthorized)
+					return
+				}
+				cancel()
+				select {
+				case <-r.Context().Done():
+				case <-time.After(2 * time.Second):
+					t.Error("仓库请求未响应取消")
+				}
+			}))
+			defer server.Close()
+			rt := runtimeContext{registryClient: server.Client()}
+			_, err := rt.fetchRegistryTags(ctx, strings.TrimPrefix(server.URL, "https://"), "team/app", registryCredentials{})
+			if !errors.Is(err, context.Canceled) {
+				t.Fatal(err)
+			}
+		})
+	}
+	t.Setenv("PATH", t.TempDir())
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := dockerCredentialHelper(ctx, "fixture", "registry.invalid"); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
 	}
 }

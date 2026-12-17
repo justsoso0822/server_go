@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -15,31 +16,34 @@ const registryTagsPageSize = 1000
 // 通过 Docker Registry V2 API 拉取仓库的全部 tag。
 // 首次请求返回 401 时按 WWW-Authenticate 挑战获取 Bearer token 后重试；
 // 公开仓库可匿名访问，私有仓库需要 docker login 凭证或 IMAGE_REGISTRY_USERNAME/PASSWORD。
-func (runtime *runtimeContext) fetchRegistryTags(host, repository string, creds registryCredentials) ([]string, error) {
+func (runtime *runtimeContext) fetchRegistryTags(ctx context.Context, host, repository string, creds registryCredentials) ([]string, error) {
 	baseURL := "https://" + host
 	var token string
 	var allTags []string
 	last := ""
 	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		pageURL := registryTagsURL(baseURL, repository, last)
-		resp, err := runtime.doRegistryGet(pageURL, token)
+		resp, err := runtime.doRegistryGet(ctx, pageURL, token)
 		if err != nil {
 			return nil, err
 		}
 
 		if resp.StatusCode == http.StatusUnauthorized {
 			resp.Body.Close()
-			token, err = runtime.requestRegistryToken(host, repository, creds, resp)
+			token, err = runtime.requestRegistryToken(ctx, host, repository, creds, resp)
 			if err != nil {
 				return nil, err
 			}
-			resp, err = runtime.doRegistryGet(pageURL, token)
+			resp, err = runtime.doRegistryGet(ctx, pageURL, token)
 			if err != nil {
 				return nil, err
 			}
 			if resp.StatusCode == http.StatusUnauthorized {
 				resp.Body.Close()
-				return nil, fmt.Errorf("registry authentication failed for %s/%s: run 'docker login %s' or set IMAGE_REGISTRY_USERNAME/IMAGE_REGISTRY_PASSWORD", host, repository, host)
+				return nil, fmt.Errorf("仓库 %s/%s 认证失败，请运行 'docker login %s' 或设置 IMAGE_REGISTRY_USERNAME/IMAGE_REGISTRY_PASSWORD", host, repository, host)
 			}
 		}
 
@@ -55,7 +59,7 @@ func (runtime *runtimeContext) fetchRegistryTags(host, repository string, creds 
 		}
 		if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
 			resp.Body.Close()
-			return nil, fmt.Errorf("parse tags response for %s/%s: %w", host, repository, err)
+			return nil, fmt.Errorf("解析 %s/%s 的标签响应失败: %w", host, repository, err)
 		}
 		resp.Body.Close()
 
@@ -81,19 +85,12 @@ func registryStatusError(host, repository string, statusCode int, body string) e
 		if code != "" {
 			code = " " + code
 		}
-		return fmt.Errorf(`repository %q was not found on %s (HTTP 404%s)
-
-Possible causes:
-  1. The image has never been pushed to this repository.
-     Push it first: go run ./cmd/deploy build <env> version=xxx
-                    go run ./cmd/deploy push <env> version=xxx
-  2. IMAGE_REGISTRY in .env.<env> points to the wrong namespace.
-  3. The current docker login credentials belong to another account and cannot see this namespace.
-     Set IMAGE_REGISTRY_USERNAME/IMAGE_REGISTRY_PASSWORD for the account that owns it.
-
-Registry response: %s`, repository, host, code, body)
+		return fmt.Errorf(`在 %s 上找不到仓库 %q (HTTP 404%s)
+请检查是否已推送过该镜像、.env.<env> 的 IMAGE_REGISTRY 命名空间是否正确，以及 docker login 账号是否有访问权限。
+也可通过 IMAGE_REGISTRY_USERNAME 和 IMAGE_REGISTRY_PASSWORD 指定仓库账号。
+仓库响应 %s`, host, repository, code, body)
 	}
-	return fmt.Errorf("list tags for %s/%s: HTTP %d: %s", host, repository, statusCode, body)
+	return fmt.Errorf("查询 %s/%s 的标签失败: HTTP %d: %s", host, repository, statusCode, body)
 }
 
 // 从 Registry 错误响应里提取错误码（如 NAME_UNKNOWN），提取失败时返回空串。
@@ -119,10 +116,10 @@ func registryTagsURL(baseURL, repository, last string) string {
 }
 
 // 发送一次 Registry API GET 请求，携带可选的 Bearer token。
-func (runtime *runtimeContext) doRegistryGet(requestURL, token string) (*http.Response, error) {
-	req, err := http.NewRequest(http.MethodGet, requestURL, nil)
+func (runtime *runtimeContext) doRegistryGet(ctx context.Context, requestURL, token string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, requestURL, nil)
 	if err != nil {
-		return nil, fmt.Errorf("build registry request: %w", err)
+		return nil, fmt.Errorf("创建仓库请求失败: %w", err)
 	}
 	req.Header.Set("Accept", "application/json")
 	if token != "" {
@@ -130,21 +127,21 @@ func (runtime *runtimeContext) doRegistryGet(requestURL, token string) (*http.Re
 	}
 	resp, err := runtime.registryClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("request %s: %w", requestURL, err)
+		return nil, fmt.Errorf("请求 %s 失败: %w", requestURL, err)
 	}
 	return resp, nil
 }
 
 // 按 Registry 的 WWW-Authenticate 挑战获取访问 token。
 // 挑战形如：Bearer realm="https://...",service="...",scope="repository:ns/img:pull"。
-func (runtime *runtimeContext) requestRegistryToken(host, repository string, creds registryCredentials, challengeResp *http.Response) (string, error) {
+func (runtime *runtimeContext) requestRegistryToken(ctx context.Context, host, repository string, creds registryCredentials, challengeResp *http.Response) (string, error) {
 	scheme, params := parseRegistryAuthChallenge(challengeResp.Header.Get("WWW-Authenticate"))
 	if !strings.EqualFold(scheme, "Bearer") {
-		return "", fmt.Errorf("registry %s requires %q authentication, only Bearer is supported", host, scheme)
+		return "", fmt.Errorf("仓库 %s 要求 %q 认证，目前仅支持 Bearer", host, scheme)
 	}
 	realm := params["realm"]
 	if realm == "" {
-		return "", fmt.Errorf("registry %s did not provide an authentication realm", host)
+		return "", fmt.Errorf("仓库 %s 未提供认证地址 realm", host)
 	}
 
 	query := url.Values{}
@@ -157,25 +154,25 @@ func (runtime *runtimeContext) requestRegistryToken(host, repository string, cre
 	}
 	query.Set("scope", scope)
 
-	req, err := http.NewRequest(http.MethodGet, realm+"?"+query.Encode(), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, realm+"?"+query.Encode(), nil)
 	if err != nil {
-		return "", fmt.Errorf("build registry token request: %w", err)
+		return "", fmt.Errorf("创建仓库令牌请求失败: %w", err)
 	}
 	if !creds.empty() {
 		req.SetBasicAuth(creds.username, creds.password)
 	}
 	resp, err := runtime.registryClient.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("request registry token: %w", err)
+		return "", fmt.Errorf("请求仓库令牌失败: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		return "", fmt.Errorf("registry authentication rejected for %s: run 'docker login %s' or set IMAGE_REGISTRY_USERNAME/IMAGE_REGISTRY_PASSWORD", host, host)
+		return "", fmt.Errorf("仓库 %s 拒绝认证，请运行 'docker login %s' 或设置 IMAGE_REGISTRY_USERNAME/IMAGE_REGISTRY_PASSWORD", host, host)
 	}
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
-		return "", fmt.Errorf("request registry token: HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		return "", fmt.Errorf("请求仓库令牌失败: HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}
 
 	var payload struct {
@@ -183,14 +180,14 @@ func (runtime *runtimeContext) requestRegistryToken(host, repository string, cre
 		AccessToken string `json:"access_token"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
-		return "", fmt.Errorf("parse registry token response: %w", err)
+		return "", fmt.Errorf("解析仓库令牌响应失败: %w", err)
 	}
 	token := payload.Token
 	if token == "" {
 		token = payload.AccessToken
 	}
 	if token == "" {
-		return "", fmt.Errorf("registry %s returned an empty token", host)
+		return "", fmt.Errorf("仓库 %s 返回空令牌", host)
 	}
 	return token, nil
 }

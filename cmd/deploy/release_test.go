@@ -128,7 +128,7 @@ func TestPollRetriesUntilConfirmed(t *testing.T) {
 
 func TestComposeOverrides(t *testing.T) {
 	cfg := deployment{deployConfig: deployConfig{Env: "production", Version: "2026-12-17-14-05-31", AppName: "app", Registry: "example.net/test", FileVars: map[string]string{"APP_CONFIG_FILE": "config.production.yaml"}}}
-	env := cfg.composeEnv([]string{"APP_ENV=test", "app_image=wrong", "APP_CONFIG_FILE=config.test.yaml", "APP_VERSION=latest", "PATH=ok", "COMPOSE_REMOVE_ORPHANS=1"})
+	env := composeEnv([]string{"APP_ENV=test", "app_image=wrong", "APP_CONFIG_FILE=config.test.yaml", "APP_VERSION=latest", "PATH=ok", "COMPOSE_REMOVE_ORPHANS=1"}, cfg.FileVars, cfg.composeValues(slot{}))
 	for _, want := range []string{"APP_ENV=production", "APP_CONFIG_FILE=config.production.yaml", "APP_IMAGE=example.net/test/app:2026-12-17-14-05-31", "APP_VERSION=2026-12-17-14-05-31", "PATH=ok"} {
 		found := 0
 		key, _, _ := strings.Cut(want, "=")
@@ -154,23 +154,33 @@ func TestComposeRender(t *testing.T) {
 	if err := exec.Command("docker", "compose", "version").Run(); err != nil {
 		t.Skip("未安装 Compose")
 	}
-	initProjectRoot()
+	root, err := projectRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt := newRuntime(root)
 	for _, k := range []string{"APP_ENV", "APP_IMAGE", "APP_NAME", "APP_VERSION", "APP_CONFIG_FILE", "COMPOSE_PROJECT_NAME", "RELEASE_PRIORITY"} {
 		t.Setenv(k, "conflict")
 	}
 	for _, env := range []string{"local", "test", "production"} {
-		cfg := newDeployment(env, map[string]string{"version": "2026-12-17-14-05-32"})
-		cfg.Priority = 120
+		settings, _ := findEnvironment(env)
+		conf, err := rt.loadDeployConfig(settings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg := deployment{runtimeContext: rt, deployConfig: conf}
+		cfg.Version = "2026-12-17-14-05-32"
+
 		grace := "APP_STOP_GRACE_SECONDS=20"
 		if env == "production" {
 			grace = "APP_STOP_GRACE_SECONDS=35"
 		}
-		if !slices.Contains(cfg.composeEnv(nil), grace) {
+		if !slices.Contains(cfg.appCompose(slot{Color: blue, Priority: 120}, "config").env, grace) {
 			t.Errorf("%s 退出超时错误", env)
 		}
 		for _, color := range []string{"blue", "green"} {
 			t.Run(fmt.Sprintf("%s/%s", env, color), func(t *testing.T) {
-				if err := cfg.validateCompose(t.Context(), color); err != nil {
+				if err := cfg.validateCompose(t.Context(), slot{Color: color, Priority: 120}); err != nil {
 					t.Fatal(err)
 				}
 			})
@@ -185,14 +195,24 @@ func TestGatewayComposeRender(t *testing.T) {
 	if err := exec.Command("docker", "compose", "version").Run(); err != nil {
 		t.Skip("未安装 Compose")
 	}
-	initProjectRoot()
+	root, err := projectRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt := newRuntime(root)
 	for _, env := range []string{"local", "test", "production"} {
 		t.Run(env, func(t *testing.T) {
-			cfg := newDeployment(env, map[string]string{"version": "2026-12-17-14-05-30"})
+			settings, _ := findEnvironment(env)
+			conf, err := rt.loadDeployConfig(settings)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg := deployment{runtimeContext: rt, deployConfig: conf}
+			cfg.Version = "2026-12-17-14-05-30"
 			var baseline map[string]string
 			for _, enabled := range []bool{false, true} {
 				cfg.DashboardEnabled = enabled
-				raw, err := cfg.output(t.Context(), cfg.gatewayArgs("config", "--format", "json")...)
+				raw, err := cfg.read(t.Context(), cfg.gatewayCompose("config", "--format", "json"))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -241,22 +261,9 @@ func TestGatewayComposeRender(t *testing.T) {
 func TestDrainProbeFailureKeepsContainer(t *testing.T) {
 	// Docker 命令不可用时，应在排水阶段超时，禁止继续执行移除。
 	t.Setenv("PATH", t.TempDir())
-	cfg := deployment{deployConfig: deployConfig{AppName: "test-drain", DrainTimeout: 20 * time.Millisecond}}
-	err := cfg.retire(t.Context(), slot{Color: "blue", Port: "7001"})
+	cfg := deployment{runtimeContext: newRuntime(t.TempDir()), deployConfig: deployConfig{AppName: "test-drain", DrainTimeout: 20 * time.Millisecond}}
+	err := cfg.retire(t.Context(), slot{ID: "id-blue", Color: "blue", Port: "7001"})
 	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "保留容器") {
 		t.Fatal(err)
-	}
-}
-
-func TestVersionMustBePinned(t *testing.T) {
-	for _, version := range []string{"", "latest", "bad:version", "2026-12-17-14-05-31\nAPP_ENV=test"} {
-		t.Run(version, func(t *testing.T) {
-			defer func() {
-				if recover() == nil {
-					t.Errorf("错误地接受了版本 %q", version)
-				}
-			}()
-			getVersion(map[string]string{"version": version}, "production")
-		})
 	}
 }

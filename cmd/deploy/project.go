@@ -7,12 +7,8 @@ import (
 	"runtime"
 )
 
-// 探测并缓存项目根目录，允许在项目内移动脚本或从不同目录执行。
-func initProjectRoot() {
-	if cliRuntime.root != "" {
-		return
-	}
-
+// 从工作目录、可执行文件或源码位置定位项目。
+func projectRoot() (string, error) {
 	rootSearchStarts := make([]string, 0, 3)
 	if wd, err := os.Getwd(); err == nil {
 		rootSearchStarts = append(rootSearchStarts, wd)
@@ -26,12 +22,11 @@ func initProjectRoot() {
 
 	for _, start := range rootSearchStarts {
 		if root, ok := findProjectRoot(start); ok {
-			cliRuntime.root = root
-			return
+			return root, nil
 		}
 	}
 
-	panic(fmt.Errorf("failed to locate project root from current working directory, executable path, or source file path"))
+	return "", fmt.Errorf("无法从工作目录、可执行文件或源码位置找到项目根目录")
 }
 
 // 从起始目录向上查找项目根目录。
@@ -51,8 +46,8 @@ func findProjectRoot(start string) (string, bool) {
 }
 
 // 将项目相对路径解析为基于项目根目录的绝对路径。
-func projectPath(parts ...string) string {
-	segments := append([]string{cliRuntime.root}, parts...)
+func (rt runtimeContext) projectPath(parts ...string) string {
+	segments := append([]string{rt.root}, parts...)
 	return filepath.Join(segments...)
 }
 

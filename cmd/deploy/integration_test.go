@@ -42,7 +42,7 @@ func testPort(t *testing.T) string {
 	return fmt.Sprint(l.Addr().(*net.TCPAddr).Port)
 }
 
-func fixtureDeployment(t *testing.T) deployment {
+func requireLocalDocker(t *testing.T) {
 	t.Helper()
 	if os.Getenv("DOCKER_HOST") != "" {
 		t.Fatal("请在本地 Docker 上运行，测试不接受 DOCKER_HOST")
@@ -51,11 +51,18 @@ func fixtureDeployment(t *testing.T) deployment {
 	if !strings.HasPrefix(endpoint, "unix://") && !strings.HasPrefix(endpoint, "npipe://") {
 		t.Fatal("集成测试只允许本地 Docker")
 	}
+}
+
+func fixtureDeployment(t *testing.T) deployment {
+	t.Helper()
+	requireLocalDocker(t)
 	if dockerTest(t, "info", "--format", "{{.OSType}}") != "linux" {
 		t.Fatal("需要 Linux 容器")
 	}
-	initProjectRoot()
-	root := cliRuntime.root
+	root, err := projectRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
 	dir := t.TempDir()
 	name := "hc-flow-" + strings.ToLower(rand.Text()[:10])
 	port := testPort(t)
@@ -113,14 +120,17 @@ logger:
 	}
 	env := filepath.Join(dir, ".env.test")
 	write(env, "APP_ENV=test\nAPP_CONFIG_FILE=config.test.yaml\nAPP_NAME="+name+"\nGATEWAY_PUBLISHED_PORT="+port+"\n")
-	cfg := deployment{Rollback: true, deployConfig: deployConfig{
+	vars, err := loadEnv(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := deployment{runtimeContext: newRuntime(dir), Rollback: true, deployConfig: deployConfig{
 		Env: "test", EnvFile: env, AppName: name, AppPort: "7001", GatewayContainerPort: "7001", GatewayPublishedPort: port,
 		ImageSource: "local", Registry: "local.invalid", Version: "2026-12-17-14-05-31", ComposeDir: compose,
-		TraefikComposeFile: filepath.Join(compose, "traefik.yaml"), FileVars: must(loadEnv(env)),
+		TraefikComposeFile: filepath.Join(compose, "traefik.yaml"), FileVars: vars, StopGraceSeconds: 20,
 		HealthTimeout: 40 * time.Second, DrainTimeout: 15 * time.Second, CutoverTimeout: 25 * time.Second, CutoverConfirmations: 9,
 	}}
-	cliRuntime.root = dir
-	t.Cleanup(func() { cliRuntime.root = root })
+
 	// 清理只使用本次生成的名称和标签，不按通配符或现有 Compose 项目批量删除。
 	t.Cleanup(func() {
 		clean := func(args ...string) {
@@ -165,4 +175,12 @@ logger:
 		t.Fatal("临时 MySQL 启动超时", err)
 	}
 	return cfg
+}
+
+func (cfg deployment) ensureGateway(ctx context.Context) error {
+	plan, err := cfg.planGateway(ctx)
+	if err != nil {
+		return err
+	}
+	return cfg.applyGateway(ctx, plan)
 }

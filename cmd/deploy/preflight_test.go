@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -50,4 +52,62 @@ func TestReleasePreflightPreservesContainers(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestReleaseRejectsUnverifiedTarget(t *testing.T) {
+	for _, tc := range []struct{ name, match string }{
+		{"无法检查", "无法确认新实例"}, {"版本变化", "身份"}, {"缺少ID", "缺少容器 ID"}, {"已暂停", "身份"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			simulate(t, func(s *scenario) {
+				ctx := s.t.Context()
+				if tc.name == "无法检查" {
+					s.faults["inspect.green"] = -1
+				} else {
+					raw, err := s.cfg.output(ctx, "inspect", "--format", "{{json .}}", "demo-green")
+					if err != nil {
+						s.t.Fatal(err)
+					}
+					raw = strings.Replace(raw, "APP_VERSION=", "APP_VERSION="+s.cfg.Version, 1)
+					raw = strings.Replace(raw, `"99"`, `"101"`, 1)
+					switch tc.name {
+					case "版本变化":
+						raw = strings.Replace(raw, s.cfg.Version, "old", 1)
+					case "缺少ID":
+						raw = strings.Replace(raw, "id-green", "", 1)
+					case "已暂停":
+						raw = strings.Replace(raw, `"Running":true`, `"Running":true,"Paused":true`, 1)
+					}
+					s.replies["inspect.green#2"] = raw
+				}
+				s.expect(s.cfg.release(ctx), tc.match, "blue,green")
+				if s.count("open.green")+s.count("ready.green")+s.count("stop.green")+s.count("reject.blue") != 0 {
+					s.t.Fatal(s.events)
+				}
+			})
+		})
+	}
+}
+
+func TestPreflightRejectsBeforeWrites(t *testing.T) {
+	simulate(t, func(s *scenario) {
+		if err := os.Remove(s.cfg.projectPath("manifest", "config", "config.test.yaml")); err != nil {
+			s.t.Fatal(err)
+		}
+		s.expect(s.cfg.release(s.t.Context()), "请先准备", "blue")
+		if len(s.events) != 0 {
+			s.t.Fatal(s.events)
+		}
+	})
+	simulate(t, func(s *scenario) {
+		raw, err := s.cfg.output(s.t.Context(), "inspect", "--format", "{{json .}}", "demo-blue")
+		if err != nil {
+			s.t.Fatal(err)
+		}
+		s.replies["inspect.blue"] = strings.Replace(raw, `"100"`, strconv.Quote(strconv.Itoa(priorityLimit-1)), 1)
+		s.expect(s.cfg.release(s.t.Context()), "优先级已达到上限", "blue")
+		if s.count("pull.green") != 0 {
+			s.t.Fatal(s.events)
+		}
+	})
 }

@@ -6,16 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"time"
 )
-
-func (cfg deployConfig) gatewayArgs(op ...string) []string {
-	args := []string{"compose", "-f", cfg.TraefikComposeFile}
-	if cfg.DashboardEnabled {
-		args = append(args, "-f", cfg.TraefikDashboardFile)
-	}
-	return append(append(args, "--env-file", cfg.EnvFile), op...)
-}
 
 type gatewayState struct {
 	exists, running bool
@@ -24,7 +15,7 @@ type gatewayState struct {
 
 func (cfg deployment) gatewayState(ctx context.Context) (gatewayState, error) {
 	name := gatewayContainerName(cfg.AppName)
-	names, err := cfg.output(ctx, "ps", "-a", "--format", "{{.Names}}")
+	names, err := cfg.containerNames(ctx)
 	if err != nil || !hasLine(names, name) {
 		return gatewayState{}, err
 	}
@@ -48,7 +39,7 @@ func (cfg deployment) gatewayState(ctx context.Context) (gatewayState, error) {
 
 // 对比 Compose 合并覆盖文件、解析变量后的服务配置，忽略注释和格式变化。
 func (cfg deployment) gatewayHash(ctx context.Context) (string, error) {
-	raw, err := cfg.output(ctx, cfg.gatewayArgs("config", "--hash", "traefik")...)
+	raw, err := cfg.read(ctx, cfg.gatewayCompose("config", "--hash", "traefik"))
 	if err != nil {
 		return "", fmt.Errorf("无法读取网关配置哈希，请检查 Compose 配置及 --hash 支持: %w", err)
 	}
@@ -100,14 +91,6 @@ func (cfg deployment) planGateway(ctx context.Context) (gatewayPlan, error) {
 	return gatewayPlan{hash: want, op: op}, nil
 }
 
-func (cfg deployment) ensureGateway(ctx context.Context) error {
-	plan, err := cfg.planGateway(ctx)
-	if err != nil {
-		return err
-	}
-	return cfg.applyGateway(ctx, plan)
-}
-
 func (cfg deployment) applyGateway(ctx context.Context, plan gatewayPlan) error {
 	// 构建可能耗时较长，配置中途变化时须重新预检。
 	want, err := cfg.gatewayHash(ctx)
@@ -118,7 +101,7 @@ func (cfg deployment) applyGateway(ctx context.Context, plan gatewayPlan) error 
 		return fmt.Errorf("镜像准备期间网关配置发生变化，请重新执行发布")
 	}
 	if len(plan.op) > 0 {
-		if err := cfg.command(ctx, cfg.gatewayArgs(plan.op...)...); err != nil {
+		if err := cfg.docker().write(ctx, cfg.gatewayCompose(plan.op...)); err != nil {
 			return err
 		}
 		actual, err := cfg.gatewayState(ctx)
@@ -132,8 +115,8 @@ func (cfg deployment) applyGateway(ctx context.Context, plan gatewayPlan) error 
 		fmt.Println("网关配置未变化，复用运行中的网关")
 	}
 	name := gatewayContainerName(cfg.AppName)
-	return poll(ctx, cfg.HealthTimeout, 500*time.Millisecond, func(ctx context.Context) error {
-		status, err := cfg.output(ctx, "inspect", "--format", "{{.State.Health.Status}}", name)
+	return poll(ctx, cfg.HealthTimeout, gatewayPollInterval, func(ctx context.Context) error {
+		status, err := cfg.containerHealth(ctx, name)
 		if err != nil {
 			return err
 		}

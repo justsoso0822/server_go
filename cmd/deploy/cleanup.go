@@ -6,26 +6,8 @@ import (
 	"time"
 )
 
-// 手工恢复不修改网关，不启动新镜像。仅允许明确选定已就绪的保留实例。
-func cleanup() {
-	env, opts := parseArgs()
-	cfg := deployment{deployConfig: must(loadDeployConfig(env))}
-	ctx, done := beginOperation(env)
-	defer done()
-	if err := cfg.cleanupSlots(ctx, opts["keep"], opts["offline"] == "true", opts["discard"]); err != nil {
-		panic(err)
-	}
-}
-
-func (cfg deployment) recoveryHint(err error, count int) error {
-	if count != 2 {
-		return err
-	}
-	return fmt.Errorf("蓝绿实例均在运行，已保留两者: %w。核实保留实例后可执行 cleanup %s keep=blue 或 keep=green，-f 仅用于网关配置变更", err, cfg.Env)
-}
-
 func selectKeep(slots []slot, color string) (slot, slot, error) {
-	if len(slots) != 2 || (color != "blue" && color != "green") {
+	if len(slots) != 2 || !validColor(color) {
 		return slot{}, slot{}, fmt.Errorf("清理要求蓝绿两个实例均存在，并指定 keep=blue 或 keep=green")
 	}
 	keep, other := slots[0], slots[1]
@@ -38,10 +20,7 @@ func selectKeep(slots []slot, color string) (slot, slot, error) {
 	return keep, other, nil
 }
 
-func (cfg deployment) abnormalSlotError(s slot) error {
-	return fmt.Errorf("%s 状态为 %s。如另一实例已就绪，核实后可执行 cleanup %s keep=%s discard=%s。该操作跳过异常实例排水，可能丢失在途请求", s.Color, s.Abnormal, cfg.Env, oppositeColor(s.Color), s.Color)
-}
-
+// 手工恢复不修改网关，不启动新镜像。仅允许明确选定已就绪的保留实例。
 func (cfg deployment) cleanupSlots(ctx context.Context, color string, offline bool, discard string) error {
 	slots, err := cfg.inspectSlots(ctx)
 	if err != nil {
@@ -65,12 +44,7 @@ func (cfg deployment) cleanupSlots(ctx context.Context, color string, offline bo
 		return fmt.Errorf("指定保留的 %s 实例不可用，未执行清理: %w", color, err)
 	}
 	// 网关有响应时必须与用户指定的保留颜色一致。连续探测避免因瞬时错误误删。
-	var route healthResponse
-	err = poll(ctx, min(cfg.CutoverTimeout, 5*time.Second), 500*time.Millisecond, func(ctx context.Context) error {
-		var e error
-		route, e = cfg.probeGatewayRoute(ctx, cfg.GatewayPublishedPort)
-		return e
-	})
+	route, err := cfg.currentRoute(ctx, min(cfg.CutoverTimeout, 5*time.Second))
 	if err == nil {
 		if route.Color != color || route.Version != keep.Version {
 			return fmt.Errorf("当前接流实例为 %s %s，与保留目标不符，已拒绝清理", route.Color, route.Version)
@@ -99,11 +73,11 @@ func (cfg deployment) cleanupSlots(ctx context.Context, color string, offline bo
 	}
 	if other.Abnormal != "" {
 		// 再次核对同名容器的 ID 和状态。若已恢复，必须重新走正常排水流程。
-		raw, err := cfg.output(ctx, "ps", "-a", "--no-trunc", "--format", "{{.Names}} {{.ID}} {{.State}}")
+		status, err := cfg.slotStatus(ctx, other)
 		if err != nil {
 			return err
 		}
-		if containerStatus(raw, appContainerName(cfg.AppName, other.Color), other.ID) != other.Abnormal {
+		if status != other.Abnormal {
 			return fmt.Errorf("%s 身份或状态已变化，拒绝强制清理，请重新检查", other.Color)
 		}
 		fmt.Printf("警告：按明确指定强制删除 %s (%s)，未排水\n", other.Color, other.Abnormal)
@@ -118,7 +92,7 @@ func (cfg deployment) cleanupSlots(ctx context.Context, color string, offline bo
 }
 
 func (cfg deployment) checkKeeper(ctx context.Context, s slot) error {
-	status, err := cfg.output(ctx, "inspect", "--format", "{{.State.Health.Status}}", s.ID)
+	status, err := cfg.containerHealth(ctx, s.ID)
 	if err != nil {
 		return err
 	}

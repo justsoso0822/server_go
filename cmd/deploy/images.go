@@ -17,19 +17,18 @@ func (cfg deployment) buildImage(ctx context.Context) error {
 	buildArgs := []string{
 		"build",
 		"--build-arg", "APP_VERSION=" + cfg.Version,
-		"--build-arg", fmt.Sprintf("APP_PORT=%s", cfg.AppPort),
-		"--build-arg", fmt.Sprintf("GOPROXY=%s", resolveConfig(nil, "GOPROXY", defaultGoProxy)),
-		"--build-arg", fmt.Sprintf("GOSUMDB=%s", resolveConfig(nil, "GOSUMDB", defaultGoSumDB)),
-		"--build-arg", fmt.Sprintf("GOPRIVATE=%s", resolveConfig(nil, "GOPRIVATE", defaultGoPrivate)),
-		"-t", formatImageName(cfg.AppName, cfg.Registry, cfg.Version),
+		"--build-arg", "APP_PORT=" + cfg.AppPort,
+		"--build-arg", "GOPROXY=" + cfg.GoProxy,
+		"--build-arg", "GOSUMDB=" + cfg.GoSumDB,
+		"--build-arg", "GOPRIVATE=" + cfg.GoPrivate,
+		"-t", cfg.image(),
 		"-f", cfg.Dockerfile,
-		".",
 	}
 	// 直接保存 Docker 本次构建返回的 ID，避免后续从可变标签猜测构建结果。
 	if cfg.Env == "local" {
 		return cfg.buildAndRecord(ctx, buildArgs)
 	}
-	return cfg.command(ctx, buildArgs...)
+	return cfg.command(ctx, append(buildArgs, ".")...)
 }
 
 // 保留最近的镜像和正在使用的版本。
@@ -37,7 +36,7 @@ func (cfg deployment) cleanupOldImages(ctx context.Context) {
 	if cfg.KeepImages <= 0 {
 		return
 	}
-	fmt.Printf("\n[cleanup] Removing old images (keeping latest %d versions)...\n", cfg.KeepImages)
+	fmt.Printf("\n[cleanup] 清理旧镜像，保留最近 %d 个版本\n", cfg.KeepImages)
 
 	reference := fmt.Sprintf("%s/%s", cfg.Registry, cfg.AppName)
 	output, err := cfg.output(ctx, "images",
@@ -45,11 +44,11 @@ func (cfg deployment) cleanupOldImages(ctx context.Context) {
 		"--format", "{{.Repository}}:{{.Tag}}|{{.CreatedAt}}",
 		"--no-trunc")
 	if err != nil {
-		fmt.Printf("[cleanup] Warning: failed to list images: %v\n", err)
+		fmt.Printf("[cleanup] 警告，列出镜像失败 %v\n", err)
 		return
 	}
 	if output == "" {
-		fmt.Println("[cleanup] No images found")
+		fmt.Println("[cleanup] 未找到镜像")
 		return
 	}
 
@@ -75,7 +74,7 @@ func (cfg deployment) cleanupOldImages(ctx context.Context) {
 		versions = append(versions, img)
 	}
 	if len(versions) == 0 {
-		fmt.Println("[cleanup] No versioned images found")
+		fmt.Println("[cleanup] 未找到带时间标签的镜像")
 		return
 	}
 
@@ -94,7 +93,7 @@ func (cfg deployment) cleanupOldImages(ctx context.Context) {
 	})
 
 	if len(versions) <= cfg.KeepImages {
-		fmt.Printf("[cleanup] Found %d versioned images, no cleanup needed\n", len(versions))
+		fmt.Printf("[cleanup] 共 %d 个时间版本，无需清理\n", len(versions))
 		return
 	}
 
@@ -107,13 +106,13 @@ func (cfg deployment) cleanupOldImages(ctx context.Context) {
 			continue
 		}
 		if err := cfg.command(ctx, "rmi", img.ref); err == nil {
-			fmt.Printf("[cleanup] Removed: %s\n", img.ref)
+			fmt.Printf("[cleanup] 已删除 %s\n", img.ref)
 			deleted++
 		} else {
-			fmt.Printf("[cleanup] Warning: failed to remove %s\n", img.ref)
+			fmt.Printf("[cleanup] 警告，删除失败 %s\n", img.ref)
 		}
 	}
-	fmt.Printf("[cleanup] Cleanup complete: removed %d old images\n", deleted)
+	fmt.Printf("[cleanup] 清理完成，已删除 %d 个旧镜像\n", deleted)
 }
 
 // 返回镜像引用中的标签。

@@ -6,7 +6,6 @@ import (
 	"context"
 	"crypto/rand"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -14,33 +13,31 @@ import (
 
 // 查询走真实本地 Docker，推送写操作只记录参数，确保测试永远不会访问远程仓库。
 type buildRecordPushProbe struct {
-	deployment
+	cli    dockerCLI
 	writes []string
 }
 
-func (p *buildRecordPushProbe) command(_ context.Context, args ...string) error {
+func (p *buildRecordPushProbe) read(ctx context.Context, call dockerCall) (string, error) {
+	return p.cli.read(ctx, call)
+}
+
+func (p *buildRecordPushProbe) write(_ context.Context, call dockerCall) error {
+	args := call.args
 	p.writes = append(p.writes, strings.Join(args, " "))
 	return nil
 }
 
 func TestLocalBuildRecord(t *testing.T) {
-	if os.Getenv("DOCKER_HOST") != "" {
-		t.Fatal("请使用本地 Docker，测试不接受 DOCKER_HOST")
-	}
-	endpoint := dockerTest(t, "context", "inspect", "--format", "{{.Endpoints.docker.Host}}")
-	if !strings.HasPrefix(endpoint, "unix://") && !strings.HasPrefix(endpoint, "npipe://") {
-		t.Fatal("构建记录测试只允许本地 Docker")
-	}
-	local, _ := isolatedBuildRecord(t)
-	local.AppName = "hc-build-record-" + strings.ToLower(rand.Text()[:10])
-	cfg := deployment{deployConfig: local}
-	cfg.Dockerfile = filepath.Join(cliRuntime.root, "Dockerfile")
+	requireLocalDocker(t)
+	cfg, _ := isolatedBuildRecord(t)
+	cfg.AppName = "hc-build-record-" + strings.ToLower(rand.Text()[:10])
+	cfg.Dockerfile = cfg.projectPath("Dockerfile")
 	for file, content := range map[string]string{
 		"Dockerfile":    "FROM scratch\nCOPY marker /marker\n",
 		"marker":        "本地构建记录测试\n",
 		".dockerignore": buildRecordDirectory + "/\n",
 	} {
-		if err := os.WriteFile(projectPath(file), []byte(content), 0600); err != nil {
+		if err := os.WriteFile(cfg.projectPath(file), []byte(content), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -48,7 +45,7 @@ func TestLocalBuildRecord(t *testing.T) {
 	if err := cfg.buildImage(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	record, err := readBuildRecord(local)
+	record, err := cfg.readBuildRecord(cfg.deployConfig)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,9 +53,9 @@ func TestLocalBuildRecord(t *testing.T) {
 	if record.ImageID != id {
 		t.Fatalf("构建记录 %s 与镜像实际 ID %s 不符", record.ImageID, id)
 	}
-	probe := &buildRecordPushProbe{deployment: cfg}
+	probe := &buildRecordPushProbe{cli: dockerCLI{root: cfg.root}}
 	cfg.executor = probe
-	if err := cfg.pushLatestBuild(t.Context()); err != nil {
+	if err := cfg.pushLatestBuild(t.Context(), cfg.deployConfig); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{"tag " + id + " " + cfg.image(), "push " + cfg.image()}

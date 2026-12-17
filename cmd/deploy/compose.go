@@ -4,41 +4,64 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
 )
 
 func (cfg deployConfig) image() string {
 	return formatImageName(cfg.AppName, cfg.Registry, cfg.Version)
 }
 
-// Compose 优先读取进程环境。文件中已有的键交给 --env-file，其余发布参数只写入子进程。
-func (cfg deployment) composeEnv(base []string, color ...string) []string {
-	minGrace := 15
-	if cfg.Env == "production" {
-		minGrace = 30
+// 参数和子进程变量都来自同一个调用，不再从文件名或参数位置反推颜色。
+func composeCall(envFile string, files []string, vars, values map[string]string, op ...string) dockerCall {
+	args := []string{"compose"}
+	for _, file := range files {
+		args = append(args, "-f", file)
 	}
+	args = append(args, "--env-file", envFile)
+	return dockerCall{args: append(args, op...), env: composeEnv(os.Environ(), vars, values), color: values["APP_COLOR"]}
+}
+
+func (cfg deployment) appCompose(target slot, op ...string) dockerCall {
+	file := filepath.Join(cfg.ComposeDir, target.Color+".yaml")
+	return composeCall(cfg.EnvFile, []string{file}, cfg.FileVars, cfg.composeValues(target), op...)
+}
+
+func (cfg deployment) gatewayCompose(op ...string) dockerCall {
+	files := []string{cfg.TraefikComposeFile}
+	if cfg.DashboardEnabled {
+		files = append(files, cfg.TraefikDashboardFile)
+	}
+	return composeCall(cfg.EnvFile, files, cfg.FileVars, cfg.composeValues(slot{}), op...)
+}
+
+func (cfg deployConfig) composeValues(target slot) map[string]string {
 	values := map[string]string{
 		"APP_NAME":                  cfg.AppName,
 		"APP_ENV":                   cfg.Env,
 		"APP_IMAGE":                 cfg.image(),
 		"APP_CONFIG_FILE":           cfg.FileVars["APP_CONFIG_FILE"],
 		"APP_VERSION":               cfg.Version,
-		"APP_STOP_GRACE_SECONDS":    strconv.Itoa(max(minGrace, int(cfg.DrainTimeout/time.Second)) + 5),
+		"APP_STOP_GRACE_SECONDS":    strconv.Itoa(cfg.StopGraceSeconds),
 		"APP_PORT":                  cfg.AppPort,
 		"GATEWAY_CONTAINER_PORT":    cfg.GatewayContainerPort,
 		"GATEWAY_PUBLISHED_PORT":    cfg.GatewayPublishedPort,
 		"TRAEFIK_DASHBOARD_ENABLED": strconv.FormatBool(cfg.DashboardEnabled),
 		"TRAEFIK_DASHBOARD_PORT":    cfg.DashboardPort,
-		"RELEASE_PRIORITY":          strconv.Itoa(cfg.Priority),
+		"RELEASE_PRIORITY":          strconv.Itoa(target.Priority),
 		"COMPOSE_PROJECT_NAME":      cfg.AppName,
 		"COMPOSE_IGNORE_ORPHANS":    "true",
 	}
-	if len(color) > 0 {
-		values["APP_COLOR"] = color[0]
+	if target.Color != "" {
+		values["APP_COLOR"] = target.Color
 	}
+	return values
+}
+
+// Compose 优先读取进程环境。文件中已有的键交给 --env-file，其余发布参数只写入子进程。
+func composeEnv(base []string, vars, values map[string]string) []string {
 	env := make([]string, 0, len(base)+len(values))
 	for _, item := range base {
 		k, _, _ := strings.Cut(item, "=")
@@ -46,7 +69,7 @@ func (cfg deployment) composeEnv(base []string, color ...string) []string {
 		if _, ok := values[key]; ok {
 			continue
 		}
-		if _, ok := cfg.FileVars[key]; ok {
+		if _, ok := vars[key]; ok {
 			continue
 		}
 		if key == "COMPOSE_REMOVE_ORPHANS" || key == "COMPOSE_ENV_FILES" {
@@ -60,14 +83,11 @@ func (cfg deployment) composeEnv(base []string, color ...string) []string {
 	return env
 }
 
-func (cfg deployment) composeArgs(color string, op ...string) []string {
-	return append([]string{"compose", "-f", filepath.Join(cfg.ComposeDir, color+".yaml"), "--env-file", cfg.EnvFile}, op...)
-}
-
 const gateFile = "/tmp/release-enabled"
 
-func (cfg deployment) validateCompose(ctx context.Context, color string) error {
-	raw, err := cfg.output(ctx, cfg.composeArgs(color, "config", "--format", "json")...)
+func (cfg deployment) validateCompose(ctx context.Context, target slot) error {
+	color := target.Color
+	raw, err := cfg.read(ctx, cfg.appCompose(target, "config", "--format", "json"))
 	if err != nil {
 		return err
 	}
@@ -92,7 +112,7 @@ func (cfg deployment) validateCompose(ctx context.Context, color string) error {
 	svc := model.Services[color]
 	name := appContainerName(cfg.AppName, color)
 	if svc.Image != cfg.image() || svc.ContainerName != name ||
-		svc.Labels["traefik.http.routers."+name+".priority"] != strconv.Itoa(cfg.Priority) ||
+		svc.Labels["traefik.http.routers."+name+".priority"] != strconv.Itoa(target.Priority) ||
 		!strings.Contains(strings.Join(svc.Healthcheck.Test, " "), gateFile) {
 		return fmt.Errorf("%s 的镜像、容器名、路由优先级或接流检查不符合发布配置", color)
 	}

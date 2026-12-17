@@ -5,22 +5,23 @@ import (
 	"time"
 )
 
-// runtimeContext 保存命令的工作目录和网络边界，测试可为每个部署独立提供。
+// 一次命令的项目目录与外部依赖，部署和测试均不修改全局状态。
 type runtimeContext struct {
-	root           string
-	probeClient    *http.Client
-	registryClient *http.Client
+	root                        string
+	probeClient, registryClient *http.Client
+	executor                    dockerExecutor
 }
 
-// cliRuntime 仅作为命令行入口的默认运行上下文。
-var cliRuntime = runtimeContext{
-	probeClient:    &http.Client{Timeout: 5 * time.Second},
-	registryClient: &http.Client{Timeout: 15 * time.Second},
-}
-
-func (cfg deployment) runtimeContext() *runtimeContext {
-	if cfg.runtime != nil {
-		return cfg.runtime
+func newRuntime(root string) runtimeContext {
+	return runtimeContext{root: root,
+		probeClient:    &http.Client{Timeout: 5 * time.Second},
+		registryClient: &http.Client{Timeout: 15 * time.Second},
 	}
-	return &cliRuntime
+}
+
+type deployment struct {
+	runtimeContext
+	deployConfig
+	// 回滚只允许复用已有镜像。
+	Rollback bool
 }

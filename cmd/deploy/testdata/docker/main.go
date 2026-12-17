@@ -5,11 +5,20 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 )
 
 func main() {
 	if os.Getenv("HC_TEST_DOCKER") != "record" {
 		os.Exit(2)
+	}
+	// 凭证助手取消测试只模拟阻塞，不读写任何凭证。
+	if len(os.Args) == 2 && os.Args[1] == "get" {
+		if err := os.WriteFile(os.Getenv("HC_TEST_HELPER_STARTED"), nil, 0600); err != nil {
+			os.Exit(3)
+		}
+		time.Sleep(10 * time.Second)
+		return
 	}
 	line := strings.Join(os.Args[1:], " ")
 	f, err := os.OpenFile("calls.txt", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
@@ -24,6 +33,9 @@ func main() {
 	}
 	if prefix := os.Getenv("HC_TEST_FAIL"); prefix != "" && strings.Contains(line, prefix) {
 		os.Exit(7)
+	}
+	if os.Args[1] == "build" && os.Args[len(os.Args)-1] != "." {
+		os.Exit(8)
 	}
 	for i, arg := range os.Args {
 		if arg == "--iidfile" && i+1 < len(os.Args) {

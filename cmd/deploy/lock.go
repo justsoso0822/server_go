@@ -17,11 +17,3 @@ func lockDeployment(path string) (*os.File, error) {
 	}
 	return f, nil
 }
-
-func acquireDeployLock(env string) func() {
-	f, err := lockDeployment(projectPath(".deploy." + env + ".lock"))
-	if err != nil {
-		panic(err)
-	}
-	return func() { _ = f.Close() }
-}

@@ -39,7 +39,7 @@ func TestDualSlotInterruption(t *testing.T) {
 				default:
 					for _, color := range []string{"blue", "green"} {
 						a := []string{"inspect", "--format", "{{json .}}", "demo-" + color}
-						raw, err := s.output(s.t.Context(), a...)
+						raw, err := s.cfg.output(s.t.Context(), a...)
 						if err != nil {
 							s.t.Fatal(err)
 						}
@@ -112,7 +112,7 @@ func TestContainerAndGatewayDrift(t *testing.T) {
 				ctx := s.t.Context()
 				switch tc {
 				case "实例暂停", "实例重启", "优先级非法", "实例停止":
-					raw, err := s.output(ctx, "inspect", "--format", "{{json .}}", "demo-blue")
+					raw, err := s.cfg.output(ctx, "inspect", "--format", "{{json .}}", "demo-blue")
 					if err != nil {
 						s.t.Fatal(err)
 					}
@@ -136,7 +136,7 @@ func TestContainerAndGatewayDrift(t *testing.T) {
 					}
 					return
 				case "配置环境不符", "挂载目录", "配置可写":
-					raw, err := s.output(ctx, s.cfg.composeArgs("green", "config", "--format", "json")...)
+					raw, err := s.cfg.read(ctx, s.cfg.appCompose(slot{Color: green, Priority: s.priority}, "config", "--format", "json"))
 					if err != nil {
 						s.t.Fatal(err)
 					}
@@ -160,7 +160,7 @@ func TestContainerAndGatewayDrift(t *testing.T) {
 					if tc == "重建后检查失败" {
 						s.faults["inspect.gateway#2"] = -1
 					} else {
-						raw, err := s.output(ctx, "inspect", "--format", "{{json .}}", "demo-gateway")
+						raw, err := s.cfg.output(ctx, "inspect", "--format", "{{json .}}", "demo-gateway")
 						if err != nil {
 							s.t.Fatal(err)
 						}
@@ -222,7 +222,7 @@ func TestCleanupExplicitDiscard(t *testing.T) {
 			simulate(t, func(s *scenario) {
 				s.slots["green"] = "2026-12-17-14-05-32"
 				ctx := s.t.Context()
-				raw, err := s.output(ctx, "inspect", "--format", "{{json .}}", "demo-green")
+				raw, err := s.cfg.output(ctx, "inspect", "--format", "{{json .}}", "demo-green")
 				if err != nil {
 					s.t.Fatal(err)
 				}
@@ -271,7 +271,7 @@ func TestOfflineLowerPriority(t *testing.T) {
 func TestPublishBesideOnlyRestartingSlot(t *testing.T) {
 	simulate(t, func(s *scenario) {
 		ctx := s.t.Context()
-		raw, err := s.output(ctx, "inspect", "--format", "{{json .}}", "demo-blue")
+		raw, err := s.cfg.output(ctx, "inspect", "--format", "{{json .}}", "demo-blue")
 		if err != nil {
 			s.t.Fatal(err)
 		}

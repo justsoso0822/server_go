@@ -36,7 +36,7 @@ func TestGatewayAction(t *testing.T) {
 
 func TestParseOptions(t *testing.T) {
 	for _, args := range [][]string{
-		{}, {"build", "local", "version", "2026-12-17-14-05-31"}, {"deploy", "local", "version="}, {"deploy", "local", "unknown=x"},
+		{}, {"bad", "local"}, {"start-local-db", "test"}, {"stop-local-db", "local"}, {"deploy", "bad"}, {"build", "local", "version", "2026-12-17-14-05-31"}, {"deploy", "local", "version="}, {"deploy", "local", "unknown=x"},
 		{"deploy", "test", "version=2026-12-17-14-05-31", "version=2026-12-17-14-05-32"}, {"push", "test", "-f"}, {"rollback", "test", "force=true"},
 		{"build", "local", "version=v1.0.0!!"}, {"deploy", "test", "-f", "-f"}, {"cleanup", "test"},
 		{"cleanup", "test", "keep=blue", "discard=blue"}, {"cleanup", "local", "keep=blue", "discard=all"}, {"cleanup", "test", "keep=red"}, {"cleanup", "test", "keep=blue", "-f"}, {"deploy", "local", "offline=true"},
@@ -92,11 +92,8 @@ func TestInterruptedOperationWaitsForWriter(t *testing.T) {
 		return
 	}
 	dir := t.TempDir()
-	old := cliRuntime.root
-	cliRuntime.root = dir
-	t.Cleanup(func() { cliRuntime.root = old })
-	ctx, done := beginOperation("local")
-	ctx, cancel := context.WithCancel(ctx)
+	rt := newRuntime(dir)
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	bin, err := os.Executable()
 	if err != nil {
@@ -105,7 +102,9 @@ func TestInterruptedOperationWaitsForWriter(t *testing.T) {
 	cmd := exec.Command(bin, "-test.run=^TestInterruptedOperationWaitsForWriter$")
 	cmd.Env = append(os.Environ(), "HC_DEPLOY_TEST_WRITER="+dir)
 	result := make(chan error, 1)
-	go func() { err := runWrite(ctx, cmd); done(); result <- err }()
+	go func() {
+		result <- rt.withLock(ctx, "local", func(ctx context.Context) error { return runWrite(ctx, cmd) })
+	}()
 	if err := poll(t.Context(), 5*time.Second, 10*time.Millisecond, func(context.Context) error {
 		_, err := os.Stat(filepath.Join(dir, "started"))
 		return err

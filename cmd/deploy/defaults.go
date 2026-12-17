@@ -30,9 +30,6 @@ const (
 	// defaultCutoverConfirmations 网关连续命中新颜色的最少探测次数。
 	defaultCutoverConfirmations = 9
 
-	// defaultDrainTimeoutSeconds 等待旧容器排空在途请求的最长秒数。
-	defaultDrainTimeoutSeconds = 15
-
 	// defaultKeepImages 镜像清理时保留的最新版本数量。
 	defaultKeepImages = 10
 
@@ -63,13 +60,30 @@ const (
 	// defaultGoPrivate 构建镜像时跳过代理与校验的私有模块前缀。
 	defaultGoPrivate = ""
 
-	// defaultGetOutputTimeout 执行外部命令（docker 等）的默认超时，防止部署挂死。
+	// dockerReadTimeout 查询 Docker 的执行时限，防止部署挂死。
 	// 仅约束只读命令，Docker 写操作需等待结束再释放锁。
-	defaultGetOutputTimeout = 60 * time.Second
+	dockerReadTimeout = 60 * time.Second
 )
 
-var registryByEnv = map[string]string{
-	"local":      "ccr.ccs.tencentyun.com/justsoso-local",
-	"test":       "ccr.ccs.tencentyun.com/justsoso-test",
-	"production": "ccr.ccs.tencentyun.com/justsoso-production",
+// 顺序也是未指定环境时查找应用名的顺序。退出时间下限对应各环境配置模板。
+type environment struct {
+	name, registry string
+	drainSeconds   int
+}
+
+var localEnvironment = environment{"local", "ccr.ccs.tencentyun.com/justsoso-local", 15}
+
+var environments = []environment{
+	localEnvironment,
+	{"test", "ccr.ccs.tencentyun.com/justsoso-test", 15},
+	{"production", "ccr.ccs.tencentyun.com/justsoso-production", 30},
+}
+
+func findEnvironment(name string) (environment, bool) {
+	for _, env := range environments {
+		if env.name == name {
+			return env, true
+		}
+	}
+	return environment{}, false
 }

@@ -7,35 +7,41 @@ import (
 	"strings"
 )
 
-func status() {
-	env, _ := parseArgs()
-	var cfg deployment
-	if env == "" {
-		cfg.AppName = must(getAppName())
-		// 省略环境时根据运行容器选端口，避免在本地错误地探测生产默认端口。
-		for _, color := range []string{"blue", "green"} {
-			name := appContainerName(cfg.AppName, color)
-			raw, err := cfg.output(context.Background(), "inspect", "--format", "{{if .State.Running}}{{range .Config.Env}}{{println .}}{{end}}{{end}}", name)
-			if err != nil {
-				continue
-			}
-			for _, line := range strings.Split(raw, "\n") {
-				if v, ok := strings.CutPrefix(strings.TrimSpace(line), "APP_ENV="); ok {
-					if _, known := registryByEnv[v]; known && fileExists(projectPath(".env."+v)) {
-						cfg.deployConfig = must(loadDeployConfig(v))
-					}
+func (cfg deployment) status(ctx context.Context, env environment) error {
+	var err error
+	if env.name == "" {
+		cfg.AppName, err = cfg.getAppName()
+		if err != nil {
+			return err
+		}
+		env = cfg.runningEnvironment(ctx)
+	}
+	if env.name != "" {
+		cfg.deployConfig, err = cfg.loadDeployConfig(env)
+		if err != nil {
+			return err
+		}
+	}
+	return cfg.showStatus(ctx)
+}
+
+// 未指定环境时只使用正在运行的容器中能匹配本地配置的 APP_ENV。
+func (cfg deployment) runningEnvironment(ctx context.Context) environment {
+	for _, color := range []string{blue, green} {
+		name := appContainerName(cfg.AppName, color)
+		raw, err := cfg.output(ctx, "inspect", "--format", "{{if .State.Running}}{{range .Config.Env}}{{println .}}{{end}}{{end}}", name)
+		if err != nil {
+			continue
+		}
+		for _, line := range strings.Split(raw, "\n") {
+			if v, ok := strings.CutPrefix(strings.TrimSpace(line), "APP_ENV="); ok {
+				if env, known := findEnvironment(v); known && fileExists(cfg.projectPath(".env."+v)) {
+					return env
 				}
 			}
-			if cfg.Env != "" {
-				break
-			}
 		}
-	} else {
-		cfg.deployConfig = must(loadDeployConfig(env))
 	}
-	if err := cfg.showStatus(context.Background()); err != nil {
-		panic(err)
-	}
+	return environment{}
 }
 
 func (cfg deployment) showStatus(ctx context.Context) error {
@@ -82,7 +88,7 @@ func (cfg deployment) showStatus(ctx context.Context) error {
 	} else {
 		fmt.Println("网关配置一致")
 	}
-	route, err := cfg.probeGatewayRoute(ctx, cfg.GatewayPublishedPort)
+	route, err := cfg.probeGatewayRoute(ctx)
 	if err != nil {
 		return errors.Join(append(issues, fmt.Errorf("网关探测失败, %w", err))...)
 	}
